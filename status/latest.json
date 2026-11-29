@@ -1,13 +1,13 @@
 {
  "summary": {
-  "generated": "2026-11-24T20:04:49Z",
+  "generated": "2026-11-29T11:34:38Z",
   "etnDate": "20261121",
-  "evDate": "20261031",
+  "evDate": "20261128",
   "lastEntry": "20261112",
   "firstYear": 2010,
   "lastMonth": 202,
   "sales": 458813,
-  "salesWithValue": 404032,
+  "salesWithValue": 403472,
   "salesWithoutCoordinates": 5282,
   "rowsInEtn": 547535
  },
@@ -98,8 +98,8 @@
    "date": "20261121"
   },
   "valuation": {
-   "name": "EV_MUNICIPAL_20261031",
-   "date": "20261031"
+   "name": "EV_MUNICIPAL_20261128",
+   "date": "20261128"
   }
  }
 }
