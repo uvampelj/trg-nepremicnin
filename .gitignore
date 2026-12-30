@@ -1,7 +1,6 @@
 .claude/
 .probe/
-data/raw/
-data/valuation/
+/data/
 web/data/
 __pycache__/
 *.pyc

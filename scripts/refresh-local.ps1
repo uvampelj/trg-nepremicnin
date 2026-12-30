@@ -54,20 +54,26 @@ try {
         Run gh release upload valuation @tables --clobber
     }
 
-    $check = Run $python -m pipeline.check
-    $check
+    if (-not (Succeeds gh release view site-data)) {
+        Run gh release create site-data --title 'Podatki za stran' --notes 'Podatki za objavo strani, zgrajeni na lastnikovem racunalniku, dokler GURS ne sprejema zahtev z GitHuba. Vir: Geodetska uprava RS, CC BY 4.0.'
+    }
+
+    Run $python -m pipeline.check | Tee-Object -Variable check
+    if ($check -match '^reachable=true') {
+        # GitHub cannot reach GURS, so it learns from this file that GURS is alive.
+        Set-Content data/checked.json ('{"checked": "' + (Get-Date -Format yyyyMMdd) + '"}') -Encoding ASCII
+        Run gh release upload site-data data/checked.json --clobber
+    }
     if (-not ($check -match '^changed=true') -and -not $Force) {
         'GURS has nothing new'
         return
     }
 
     Run gh release download valuation --dir data/valuation --clobber
+    Run gh release download etn-archive --dir data/archive --clobber
     Run $python -m pipeline.download
     Run $python -m pipeline.build
 
-    if (-not (Succeeds gh release view site-data)) {
-        Run gh release create site-data --title 'Podatki za stran' --notes 'Podatki za objavo strani, zgrajeni na lastnikovem racunalniku, dokler GURS ne sprejema zahtev z GitHuba. Vir: Geodetska uprava RS, CC BY 4.0.'
-    }
     $data = (Get-ChildItem web/data/*.json).FullName
     Run gh release upload site-data @data --clobber
 

@@ -1,5 +1,5 @@
 import {
-  HOUSE, KINDS, MARKETS, MIN_SAMPLE, TYPE_IDS, analyse, defaultState, housesByLand, loadDetails, loadOlder, loadStore,
+  FINISHED, HOUSE, KINDS, MARKETS, MIN_SAMPLE, PHASES, TYPE_IDS, analyse, defaultState, housesByLand, loadDetails, loadOlder, loadStore,
   median, metricValue, quarterLabel, regions, select,
 } from './store.js';
 import { METRICS, count, money, percent, perM2, ratio } from './scale.js';
@@ -50,7 +50,7 @@ function areaName(area) {
 
 /* URL ------------------------------------------------------------------ */
 
-const SETS = { t: 'types', k: 'kinds', r: 'markets', c: 'constructions', b: 'buildingTypes' };
+const SETS = { t: 'types', k: 'kinds', r: 'markets', f: 'phases', c: 'constructions', b: 'buildingTypes' };
 const NUMS = { a0: 'minArea', a1: 'maxArea', z0: 'minLand', z1: 'maxLand', p0: 'minPrice', p1: 'maxPrice' };
 
 function writeHash() {
@@ -174,6 +174,7 @@ function buildControls() {
   chipGroup($('f-types'), TYPE_IDS.map((t) => [t, typeName(t)]), () => state.types, true);
   const construction = Object.entries(meta.construction).filter(([id]) => Number(id) > 0);
   chipGroup($('f-constructions'), construction, () => state.constructions);
+  chipGroup($('f-phases'), [[3, 'do III. faze'], [4, '3. PGF'], [5, 'IV. faza'], [6, 'V. faza'], [7, 'dokončano']], () => state.phases);
   const buildingTypes = Object.entries(meta.buildingTypes).filter(([id]) => Number(id) > 0);
   chipGroup($('f-building-types'), buildingTypes, () => state.buildingTypes);
   checkGroup($('f-kinds'), Object.entries(KINDS), () => state.kinds);
@@ -275,6 +276,7 @@ function syncTabs() {
 function syncControls() {
   const mark = (host, set) => host.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', set.has(Number(c.dataset.id))));
   mark($('f-types'), state.types);
+  mark($('f-phases'), state.phases);
   mark($('f-constructions'), state.constructions);
   mark($('f-building-types'), state.buildingTypes);
   const tick = (host, set) => host.querySelectorAll('input').forEach((c) => { c.checked = set.has(Number(c.dataset.id)); });
@@ -656,6 +658,8 @@ function dealFacts(d, i) {
   const isLand = LAND_TYPES.has(store.t[i]);
   const farm = d.farm[i] ? `, od tega ${squareMetres(d.farm[i])} kmetijsko in gozd` : '';
   const soldAreaOnly = store.t[i] === HOUSE && store.firstYear + Math.floor(store.m[i] / 12) < store.meta.houseAreaFrom;
+  // A finished used home is the normal case and not worth a line.
+  const phase = store.f[i] & 1 || store.z[i] < FINISHED ? PHASES[store.z[i]] : '';
   const areaLabel = isLand ? 'Površina' : soldAreaOnly ? 'Prodana površina' : 'Uporabna površina';
   const facts = [
     ['Pogodba', dealDate(d, i)],
@@ -664,6 +668,7 @@ function dealFacts(d, i) {
     ['Skupna površina', store.d[i] > store.a[i] ? squareMetres(store.d[i]) : ''],
     ['Zemljišče', store.l[i] && !isLand ? squareMetres(store.l[i]) + farm : ''],
     ['Cena na m²', Number.isFinite(store.em[i]) ? perM2(store.em[i]) : ''],
+    ['Ob prodaji', phase],
     ['Brez zemljišča', store.t[i] === HOUSE && Number.isFinite(store.bm[i]) ? `približno ${perM2(store.bm[i])}` : ''],
     ['Vrednost GURS', store.g[i] ? money(store.g[i]) : ''],
     ['Od tega zemljišče', store.g[i] && store.h[i] && !isLand ? `${Math.round((store.h[i] / store.g[i]) * 100)} %` : ''],
@@ -747,7 +752,7 @@ async function downloadCsv() {
   button.textContent = 'Pripravljam';
   const d = await loadDetails(store);
   const quote = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = ['id_posla;datum;tip;obcina;ko;naselje;naslov;cena_eur;povrsina_m2;skupna_povrsina_m2;zemljisce_m2;kmetijsko_gozd_m2;eur_m2;eur_m2_brez_zemljisca;vrednost_gurs_eur;vrednost_zemljisca_gurs_eur;cena_gurs;leto_izgradnje;vrsta_posla;trznost;vpis_etn'];
+  const rows = ['id_posla;datum;tip;obcina;ko;naselje;naslov;cena_eur;povrsina_m2;skupna_povrsina_m2;zemljisce_m2;kmetijsko_gozd_m2;eur_m2;eur_m2_brez_zemljisca;vrednost_gurs_eur;vrednost_zemljisca_gurs_eur;cena_gurs;leto_izgradnje;stanje_ob_prodaji;vrsta_posla;trznost;vpis_etn'];
   for (const i of lists.sel) {
     const month = String((store.m[i] % 12) + 1).padStart(2, '0');
     const day = String(d.day[i]).padStart(2, '0');
@@ -759,7 +764,7 @@ async function downloadCsv() {
       Number.isFinite(store.em[i]) ? store.em[i].toFixed(2) : '',
       Number.isFinite(store.bm[i]) ? store.bm[i].toFixed(2) : '', store.g[i] || '', store.g[i] ? store.h[i] : '',
       Number.isFinite(store.ratio[i]) ? store.ratio[i].toFixed(3) : '', store.b[i] || '',
-      quote(KINDS[store.v[i]]), quote(MARKETS[store.r[i]]), entryDate(store.u[i]),
+      quote(PHASES[store.z[i]]), quote(KINDS[store.v[i]]), quote(MARKETS[store.r[i]]), entryDate(store.u[i]),
     ].join(';'));
   }
   const url = URL.createObjectURL(new Blob([`﻿${rows.join('\n')}`], { type: 'text/csv;charset=utf-8' }));

@@ -10,17 +10,19 @@ import os
 from datetime import date, datetime
 from pathlib import Path
 
+from pipeline.published import RELEASE_URL, get
 from pipeline.sources import remote_versions
 
 STATUS = Path("status/latest.json")
 VALUATION = Path("data/valuation/valuation.json")
-# GURS can be down for days. Until the published data is this old the site simply keeps it,
-# so a short outage does not fail every daily run; a longer one must not go unnoticed.
+# GURS can be down for days, and it always is for GitHub. The site simply keeps its data until
+# nobody has reached GURS for this long; a longer silence must not go unnoticed.
 STALE_DAYS = 21
 
 
 def report(changed: bool, note: str = "", reachable: bool = True) -> None:
     print(f"changed={'true' if changed else 'false'}")
+    print(f"reachable={'true' if reachable else 'false'}")
     if out := os.environ.get("GITHUB_OUTPUT"):
         with open(out, "a", encoding="utf8") as f:
             f.write(f"changed={'true' if changed else 'false'}\n")
@@ -30,10 +32,20 @@ def report(changed: bool, note: str = "", reachable: bool = True) -> None:
             f.write(note + "\n")
 
 
+def last_contact() -> str:
+    """The day the owner's computer last reached GURS. Exports can be weeks apart, so the
+    date of the newest one says nothing about an outage."""
+    try:
+        return json.loads(get(f"{RELEASE_URL}/checked.json"))["checked"]
+    except (OSError, ValueError, KeyError):
+        return ""
+
+
 def unreachable(error: BaseException, status: dict | None) -> None:
-    stamp = status["summary"]["etnDate"] if status else None
+    export = status["summary"]["etnDate"] if status else ""
+    stamp = max(export, last_contact())
     age = (date.today() - datetime.strptime(stamp, "%Y%m%d").date()).days if stamp else None
-    note = f"GURS ni dosegljiv ({error}). Stran ostaja na podatkih ETN z dne {stamp}, starih {age} dni."
+    note = f"GURS ni dosegljiv ({error}). Stran ostaja na podatkih ETN z dne {export}, zadnji stik z GURS je bil {stamp}, pred {age} dnevi."
     if age is None or age > STALE_DAYS:
         print(f"::error::{note}")
         raise SystemExit(1)

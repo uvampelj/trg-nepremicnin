@@ -101,6 +101,8 @@
             <button type="button" data-v="new">Novogradnje</button>
             <button type="button" data-v="used">Rabljeno</button>
           </div>
+          <h4>Faza ob prodaji</h4>
+          <div class="chips small" id="f-phases"></div>
           <h4>Leto gradnje <output id="built-label"></output></h4>
           <div class="range" id="built-range">
             <div class="range-fill"></div>
@@ -270,6 +272,14 @@
       <li><b>Proti podobnim</b> primerja €/m² hiše s hišami podobne velikosti (do 70 m², do 110 m², nad 110 m²) v isti katastrski občini, potem ko je odstranjena splošna rast cen med leti. Upoštevane so skupine z vsaj 3 hišami, razlika pa je prikazana šele pri vsaj 10 hišah.</li>
     </ul>
 
+    <h3>Novogradnje in gradbena faza</h3>
+    <p>Filter Faza ob prodaji pove, v kakšnem stanju je bila stavba prodana. ETN fazo vpiše samo pri nedokončanih stavbah. Oznake „na ključ“ nima, najbližji sta V. faza in dokončana stavba. Vrednost GURS velja za današnje stanje, zato razmerje Cena / GURS pri nedokončanih ne pove, ali je bila cena ugodna, €/m² brez zemljišča pa zanje ni izračunan.</p>
+    <ul>
+      <li><b>Nove hiše:</b> od leta 2015 je bila približno tretjina prodana nedokončana, največ v III. podaljšani fazi (3. PGF). V primerjavi z dokončanimi v isti občini in letu ter pri enaki površini so bile cenejše za približno 24 %, do III. faze za 44 %, v IV. fazi za 17 %. Velikost zemljišča v tej primerjavi ni upoštevana.</li>
+      <li><b>Nova stanovanja:</b> skoraj vsa so vpisana kot dokončana, ker se večinoma prodajajo po predpogodbah in pridejo v ETN šele po dokončanju. Podatek zato ne pove, ali je kupec stanovanje kupil že med gradnjo.</li>
+      <li><b>Zamik:</b> nova stanovanja in hiše pridejo v ETN po mediani 11 mesecev po pogodbi, rabljene po mesecu in pol. Za zadnji dve leti jih zato manjka velik del, njihove cene pa še niso zanesljive.</li>
+    </ul>
+
     <h3 id="m-market">Tržnost posla</h3>
     <p>Tržnost določi GURS kot organ vrednotenja po 7. členu <a href="https://www.uradni-list.si/glasilo-uradni-list-rs/vsebina/2018-01-1758/pravilnik-o-evidenci-trga-nepremicnin" rel="noopener">Pravilnika o evidenci trga nepremičnin</a>. Oznaka pove, ali posel izpolnjuje pogoje za tržno ceno, ne pa ali je cena visoka ali nizka.</p>
     <ul>
@@ -284,6 +294,7 @@
     <h3>Starejša leta</h3>
     <p>Podatki pred letom 2014 niso povsem primerljivi z novejšimi, zato jih je treba brati previdno. Leta 2007–2009 so v ETN nepopolna, zato jih stran ne prikazuje.</p>
     <ul>
+      <li><b>Posli iz starega sistema:</b> GURS od decembra 2026 ne objavlja več poslov, prenesenih iz prejšnjega sistema. To so vsi iz let 2010–2012 ter del iz 2013 in 2014. Stran zanje uporablja izvoz GURS z dne 21. 11. 2026.</li>
       <li><b>Podvojeni posli:</b> ista prodaja je lahko v ETN sporočena dvakrat, v letih 2010–2013 približno vsaka sedma. Stran obdrži en zapis, kadar se ujemajo glavna nepremičnina, datum pogodbe in cena. Prodaje deleža ostanejo, ker lahko dva solastnika isti dan prodata vsak svoj del.</li>
       <li><b>Hiše:</b> pred letom 2014 ETN večinoma nima uporabne površine, prodana površina pa je približno poldrugič večja. €/m² bi bil zato lažno nizek, zato ga stran za te hiše ne računa. Na voljo so cena, število poslov in prodana površina.</li>
       <li><b>Tržnost:</b> do leta 2014 ni oznake, zato je mogoče izbrati le vrsto posla. Med poslami na prostem trgu so zato lahko tudi netržni, kar lahko povzroči manjši preskok med letoma 2014 in 2015.</li>

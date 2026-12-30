@@ -68,7 +68,11 @@ jobs:
 
       - name: Prenesi posle ETN
         if: steps.run.outputs.needed == 'true' && steps.check.outputs.reachable == 'true'
-        run: python -m pipeline.download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download etn-archive --dir data/archive --clobber
+          python -m pipeline.download
 
       - name: Zgradi podatke za stran
         if: steps.run.outputs.needed == 'true' && steps.check.outputs.reachable == 'true'

@@ -32,6 +32,19 @@ export const MARKETS = {
   6: 'Brez oznake (do 2014)',
 };
 
+// State of the building when it was sold. ETN records a phase only for unfinished ones.
+export const PHASES = {
+  1: 'I. faza',
+  2: 'II. faza',
+  3: 'III. faza',
+  4: 'III. podaljšana (3. PGF)',
+  5: 'IV. faza',
+  6: 'V. faza',
+  7: 'dokončano',
+};
+export const FINISHED = 7;
+const EARLY = 3;   // phases I and II are so rare that the filter counts them with III
+
 export const LAND_BANDS = [
   { label: 'do 300 m²', hi: 300 },
   { label: '300–600 m²', hi: 600 },
@@ -84,7 +97,7 @@ function salesColumns({ n, cols: c }) {
     f: Uint8Array.from(c.f), v: Uint8Array.from(c.v), r: Uint8Array.from(c.r), b: Uint16Array.from(c.b),
     c: Uint8Array.from(c.c), s: Uint8Array.from(c.s), p: Float64Array.from(c.p), a: Float32Array.from(c.a),
     g: Float64Array.from(c.g), l: Float32Array.from(c.l), d: Float32Array.from(c.d), h: Float64Array.from(c.h),
-    u: Uint16Array.from(c.u),
+    u: Uint16Array.from(c.u), z: Uint8Array.from(c.z || []),
     lon: new Float32Array(n), lat: new Float32Array(n), mx: new Float32Array(n), my: new Float32Array(n),
     em: new Float32Array(n), bm: new Float32Array(n), ratio: new Float32Array(n),
   };
@@ -94,7 +107,9 @@ function salesColumns({ n, cols: c }) {
     store.lat[i] = lat;
     if (lon) [store.mx[i], store.my[i]] = mercator(lon, lat);
     store.em[i] = store.f[i] & FLAG_NO_PRICE ? NaN : store.p[i] / store.a[i];
-    const building = (store.t[i] === HOUSE || store.t[i] === FLAT) && store.g[i] > 0;
+    // The split follows today's values, and those describe an unfinished home as it is now, finished.
+    const unfinished = store.z[i] > 0 && store.z[i] < FINISHED;
+    const building = (store.t[i] === HOUSE || store.t[i] === FLAT) && store.g[i] > 0 && !unfinished;
     store.bm[i] = building ? store.em[i] * (1 - store.h[i] / store.g[i]) : NaN;
     const ratio = store.g[i] > 0 ? store.p[i] / store.g[i] : NaN;
     store.ratio[i] = ratio > 0.1 && ratio < 10 ? ratio : NaN;
@@ -151,6 +166,7 @@ export function defaultState(store) {
     kinds: new Set([1]),
     markets: new Set([1, 2, 5, 6]),
     build: 'all',
+    phases: new Set(),
     b0: store.builtMin,
     b1: store.builtMax,
     constructions: new Set(),
@@ -169,7 +185,7 @@ export function defaultState(store) {
 // map:  passes every filter except the selected area (the map always shows the country)
 // sel:  passes everything
 export function select(store, s) {
-  const { n, t, m, f, v, r, b, c, s: bt, p, a, o, k, l, u } = store;
+  const { n, t, m, f, v, r, b, c, s: bt, p, a, o, k, l, u, z } = store;
   const base = new Int32Array(n), map = new Int32Array(n), sel = new Int32Array(n);
   let nBase = 0, nMap = 0, nSel = 0;
 
@@ -195,6 +211,7 @@ export function select(store, s) {
     if (!kinds[v[i]] || !markets[r[i]]) continue;
     if (newOnly && !(f[i] & FLAG_NEW)) continue;
     if (usedOnly && f[i] & FLAG_NEW) continue;
+    if (s.phases.size && !s.phases.has(z[i] ? Math.max(z[i], EARLY) : 0)) continue;
     if (s.constructions.size && !s.constructions.has(c[i])) continue;
     if (s.buildingTypes.size && !s.buildingTypes.has(bt[i])) continue;
     if (builtOn && (b[i] < builtLow || b[i] > builtHigh)) continue;

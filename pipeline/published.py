@@ -17,6 +17,8 @@ from pathlib import Path
 OUT = Path("web/data")
 FILES = ["meta", "deals", "deals-old", "details", "details-old"]
 RELEASE = "site-data"
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "uvampelj/trg-nepremicnin")
+RELEASE_URL = f"https://github.com/{REPOSITORY}/releases/download/{RELEASE}"
 
 
 def get(url: str) -> bytes:
@@ -33,8 +35,7 @@ def built_at(base: str) -> str:
 
 def main() -> None:
     site = sys.argv[1].rstrip("/") + "/data"
-    release = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{RELEASE}"
-    stamps = {base: built_at(base) for base in (release, site)}
+    stamps = {base: built_at(base) for base in (RELEASE_URL, site)}
     base = max(stamps, key=stamps.get)
     if not stamps[base]:
         raise SystemExit("No built data found, neither in the release nor on the site")

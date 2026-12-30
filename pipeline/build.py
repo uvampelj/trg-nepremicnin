@@ -23,6 +23,9 @@ from pyproj import Transformer
 from pipeline.sources import FIRST_YEAR
 
 RAW = Path("data/raw")
+# In December 2026 GURS dropped all sales carried over from its old system (negative ids,
+# 2010-2014). These are the same rows from its export of 21 November 2026.
+LEGACY = Path("data/archive/legacy_sales.zip")
 VALUATION = Path("data/valuation")
 OUT = Path("web/data")
 GEO = Path("web/geo")
@@ -70,6 +73,7 @@ HOUSE_AREA_FROM = 2014
 # TRZNOST_POSLA starts here. Earlier sales are 4 "undefined" only because nobody assessed them.
 MARKET_FLAG_FROM = 2015
 MARKET_UNDEFINED, MARKET_NOT_ASSESSED = 4, 6
+PHASE_FINISHED = 7  # follows GRADBENA_FAZA 1-6, which ETN fills only for unfinished buildings
 
 FLAG_NEW, FLAG_PART, FLAG_BUNDLE, FLAG_VAT, FLAG_PARKING, FLAG_NO_PRICE, FLAG_BIG_LAND = 1, 2, 4, 8, 16, 32, 64
 
@@ -78,7 +82,7 @@ REQUIRED = {
                   "POGODBENA_CENA_ODSKODNINA", "VKLJUCENOST_DDV", "VRSTA_AKTA", "TRZNOST_POSLA"],
     "KPP_DELISTAVB": ["ID_POSLA", "SIFRA_KO", "OBCINA", "STEVILKA_STAVBE", "STEVILKA_DELA_STAVBE", "NASELJE",
                       "ULICA", "HISNA_STEVILKA", "DODATEK_HS", "VRSTA_DELA_STAVBE", "LETO_IZGRADNJE_DELA_STAVBE",
-                      "NOVOGRADNJA", "PRODANI_DELEZ_DELA_STAVBE", "UPORABNA_POVRSINA", "POVRSINA_DELA_STAVBE",
+                      "STAVBA_JE_DOKONCANA", "GRADBENA_FAZA", "NOVOGRADNJA", "PRODANI_DELEZ_DELA_STAVBE", "UPORABNA_POVRSINA", "POVRSINA_DELA_STAVBE",
                       "PRODANA_POVRSINA_DELA_STAVBE", "PRODANA_POVRSINA", "E_CENTROID", "N_CENTROID"],
     "KPP_ZEMLJISCA": ["ID_POSLA", "SIFRA_KO", "IME_KO", "OBCINA", "PARCELNA_STEVILKA", "VRSTA_ZEMLJISCA",
                       "PRODANI_DELEZ_PARCELE", "POVRSINA_PARCELE", "E_CENTROID", "N_CENTROID"],
@@ -90,17 +94,23 @@ def raw_years() -> list[int]:
     return [year for year in years if year >= FIRST_YEAR]
 
 
+def read_tables(path: Path) -> dict[str, pd.DataFrame]:
+    tables = {}
+    with zipfile.ZipFile(path) as z:
+        for key, columns in REQUIRED.items():
+            name = next(n for n in z.namelist() if key in n)
+            df = pd.read_csv(io.BytesIO(z.read(name)), encoding="utf-8-sig", dtype=str, keep_default_na=False)
+            if missing := set(columns) - set(df.columns):
+                raise RuntimeError(f"{name}: GURS changed the structure, missing {sorted(missing)}")
+            tables[key] = df[columns]
+    return tables
+
+
 def read_sales() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    frames: dict[str, list[pd.DataFrame]] = {key: [] for key in REQUIRED}
-    for year in raw_years():
-        with zipfile.ZipFile(RAW / f"kpp_{year}.zip") as z:
-            for key, columns in REQUIRED.items():
-                name = next(n for n in z.namelist() if key in n)
-                df = pd.read_csv(io.BytesIO(z.read(name)), encoding="utf-8-sig", dtype=str, keep_default_na=False)
-                if missing := set(columns) - set(df.columns):
-                    raise RuntimeError(f"{name}: GURS changed the structure, missing {sorted(missing)}")
-                frames[key].append(df[columns])
-    deals, parts, land = (pd.concat(frames[key], ignore_index=True) for key in REQUIRED)
+    exports = [read_tables(RAW / f"kpp_{year}.zip") for year in raw_years()]
+    published = pd.concat([tables["KPP_POSLI"].ID_POSLA for tables in exports])
+    legacy = {key: df[~df.ID_POSLA.isin(published)] for key, df in read_tables(LEGACY).items()}
+    deals, parts, land = (pd.concat([tables[key] for tables in [*exports, legacy]], ignore_index=True) for key in REQUIRED)
     if deals.ID_POSLA.duplicated().any():
         raise RuntimeError("ID_POSLA is no longer unique across years")
     return deals, parts, land
@@ -178,6 +188,7 @@ def classify(deals: pd.DataFrame, parts: pd.DataFrame, land: pd.DataFrame) -> pd
         min_share=("share", "min"),
         built=("built", "first"),
         new=("new", "max"),
+        phase=("phase", "first"),
     )
     first = main.drop_duplicates("deal").set_index("deal")
     agg = agg.join(first[["e", "n", "ko", "municipality", "settlement", "street", "house_no", "construction", "building_type",
@@ -284,6 +295,7 @@ def main() -> None:
         "part_type": pd.to_numeric(parts.VRSTA_DELA_STAVBE, errors="coerce").fillna(0).astype(int),
         "built": pd.to_numeric(parts.LETO_IZGRADNJE_DELA_STAVBE, errors="coerce"),
         "new": parts.NOVOGRADNJA == "1",
+        "phase": number(parts.GRADBENA_FAZA).mask(parts.STAVBA_JE_DOKONCANA == "1", PHASE_FINISHED).fillna(0).astype(int),
         "share": fraction(parts.PRODANI_DELEZ_DELA_STAVBE),
         # New flats missing from the cadastre have no useful area yet, only the contract's.
         "useful_area": number(parts.UPORABNA_POVRSINA).where(lambda a: a > 0)
@@ -381,6 +393,7 @@ def write_sales(sales, month, entry_age, suffix) -> None:
         "d": rounded(sales.whole_area, 1),
         "h": rounded(sales.land_gv),
         "u": entry_age.tolist(),
+        "z": sales.phase.fillna(0).astype(int).tolist(),
     }
     (OUT / f"deals{suffix}.json").write_text(json.dumps({"n": len(sales), "cols": columns}, separators=(",", ":")), encoding="utf8")
 
@@ -450,8 +463,13 @@ def write_outputs(sales, municipalities, cadastral, valuation, total_rows) -> No
     previous = json.loads(STATUS.read_text(encoding="utf8")) if STATUS.exists() else None
     if previous and len(sales) < 0.95 * previous["summary"]["sales"]:
         raise RuntimeError(f"Sales dropped from {previous['summary']['sales']} to {len(sales)}, refusing to publish")
+    # A year emptied at the source can hide inside the total.
+    by_year = {str(year): int(n) for year, n in sales.groupby(sales.date.dt.year).size().items()}
+    for year, before in (previous or {}).get("salesByYear", {}).items():
+        if by_year.get(year, 0) < 0.95 * before:
+            raise RuntimeError(f"Sales of {year} dropped from {before} to {by_year.get(year, 0)}, refusing to publish")
     STATUS.parent.mkdir(exist_ok=True)
-    STATUS.write_text(json.dumps({"summary": summary, "sources": sources}, indent=1, ensure_ascii=False) + "\n", encoding="utf8")
+    STATUS.write_text(json.dumps({"summary": summary, "salesByYear": by_year, "sources": sources}, indent=1, ensure_ascii=False) + "\n", encoding="utf8")
     print(json.dumps(summary, indent=1))
     for path in sorted(OUT.glob("*.json")):
         print(path.name, f"{path.stat().st_size / 1e6:.1f} MB")

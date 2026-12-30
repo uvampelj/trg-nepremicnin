@@ -55,7 +55,8 @@ def _url(product: tuple[int, int], endpoint: str, where: tuple[str, int | str], 
 def file_info(product: tuple[int, int], year: int | None = None, where: tuple[str, int | str] = COUNTRY) -> dict:
     """Name and size of the currently published file, without downloading it."""
     meta = _get_json(_url(product, "result", where, year))
-    if meta.get("statusText") != "OK":
+    # WARNING marks years GURS has emptied; the build notices missing sales by itself.
+    if meta.get("statusText") not in ("OK", "WARNING"):
         raise RuntimeError(f"GURS result status for {product}/{where}/{year}: {meta.get('statusText')}")
     name = meta["file"]["name"]
     stamp = re.search(r"(\d{8})\.zip$", name)

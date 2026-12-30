@@ -8,7 +8,7 @@ Interaktivni zemljevid prodanih stanovanj, hiš in zemljišč v Sloveniji od let
 - toplotna karta cen, območja in posamezni posli
 - trendi po četrtletjih, medletna rast, posli po tipih
 - razmerje med pogodbeno ceno in posplošeno vrednostjo GURS
-- filtri po tipu, letu, vrsti posla, tržnosti, novogradnji, letu gradnje, konstrukciji, površini, zemljišču in ceni
+- filtri po tipu, letu, vrsti posla, tržnosti, novogradnji, gradbeni fazi ob prodaji, letu gradnje, konstrukciji, površini, zemljišču in ceni
 - pri hišah velikost zemljišča, ocena €/m² brez zemljišča in primerjava s podobnimi hišami v isti katastrski občini
 - povezava vsebuje izbrane filtre, zato jo lahko delite; izbor prenesete kot CSV
 
@@ -35,13 +35,16 @@ Od novembra 2026 GURS zavrača zahteve s strežnikov GitHub (HTTP 403), iz Slove
 - `refresh.yml` ob nedosegljivem GURS ne gradi sam, ampak objavi novejše od podatkov v `site-data` in podatkov na strani.
 - Namestitev: `powershell -ExecutionPolicy Bypass -File scripts\install-local-refresh.ps1`. Dnevniki so v `%USERPROFILE%\kataster-cen\logs`.
 
-Če računalnik več kot 21 dni ne osveži podatkov, `refresh.yml` to javi kot napako.
+Skripta ob vsakem stiku z GURS v `site-data` zapiše datum (`checked.json`). Če je zadnji stik starejši od 21 dni, `refresh.yml` to javi kot napako.
+
+GURS decembra 2026 ni več objavil 112.144 poslov iz starega sistema (negativne številke, 2010–2014). Shranjeni so v izdaji [`etn-archive`](https://github.com/uvampelj/trg-nepremicnin/releases/tag/etn-archive), iz izvoza z dne 21. 11. 2026, gradnja pa jih doda, če jih v novem izvozu ni.
 
 ## Lokalni zagon
 
 ```bash
 pip install -r pipeline/requirements.txt
 gh release download valuation --dir data/valuation
+gh release download etn-archive --dir data/archive
 python -m pipeline.download
 python -m pipeline.build
 python -m http.server 8791 --directory web
