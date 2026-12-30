@@ -1,105 +1,124 @@
 {
  "summary": {
-  "generated": "2026-11-29T11:34:38Z",
-  "etnDate": "20261121",
-  "evDate": "20261128",
-  "lastEntry": "20261112",
+  "generated": "2026-12-30T14:50:38Z",
+  "etnDate": "20261226",
+  "evDate": "20261226",
+  "lastEntry": "20261215",
   "firstYear": 2010,
-  "lastMonth": 202,
-  "sales": 458813,
-  "salesWithValue": 403472,
-  "salesWithoutCoordinates": 5282,
-  "rowsInEtn": 547535
+  "lastMonth": 203,
+  "sales": 460913,
+  "salesWithValue": 405139,
+  "salesWithoutCoordinates": 5279,
+  "rowsInEtn": 549941
+ },
+ "salesByYear": {
+  "2010": 24747,
+  "2011": 24404,
+  "2012": 25063,
+  "2013": 23131,
+  "2014": 25452,
+  "2015": 26202,
+  "2016": 29432,
+  "2017": 31206,
+  "2018": 30484,
+  "2019": 32120,
+  "2020": 28410,
+  "2021": 33208,
+  "2022": 31372,
+  "2023": 26889,
+  "2024": 22301,
+  "2025": 26632,
+  "2026": 19860
  },
  "sources": {
   "2010": {
-   "name": "ETN_SLO_2010_KPP_20261121.zip",
-   "size": 2795323,
-   "date": "20261121"
+   "name": "ETN_SLO_2010_KPP_20261226.zip",
+   "size": 5523,
+   "date": "20261226"
   },
   "2011": {
-   "name": "ETN_SLO_2011_KPP_20261121.zip",
-   "size": 3035131,
-   "date": "20261121"
+   "name": "ETN_SLO_2011_KPP_20261226.zip",
+   "size": 5523,
+   "date": "20261226"
   },
   "2012": {
-   "name": "ETN_SLO_2012_KPP_20261121.zip",
-   "size": 3054608,
-   "date": "20261121"
+   "name": "ETN_SLO_2012_KPP_20261226.zip",
+   "size": 5523,
+   "date": "20261226"
   },
   "2013": {
-   "name": "ETN_SLO_2013_KPP_20261121.zip",
-   "size": 2493984,
-   "date": "20261121"
+   "name": "ETN_SLO_2013_KPP_20261226.zip",
+   "size": 815690,
+   "date": "20261226"
   },
   "2014": {
-   "name": "ETN_SLO_2014_KPP_20261121.zip",
-   "size": 3150695,
-   "date": "20261121"
+   "name": "ETN_SLO_2014_KPP_20261226.zip",
+   "size": 2851684,
+   "date": "20261226"
   },
   "2015": {
-   "name": "ETN_SLO_2015_KPP_20261121.zip",
-   "size": 2757741,
-   "date": "20261121"
+   "name": "ETN_SLO_2015_KPP_20261226.zip",
+   "size": 2730680,
+   "date": "20261226"
   },
   "2016": {
-   "name": "ETN_SLO_2016_KPP_20261121.zip",
-   "size": 3157509,
-   "date": "20261121"
+   "name": "ETN_SLO_2016_KPP_20261226.zip",
+   "size": 3133923,
+   "date": "20261226"
   },
   "2017": {
-   "name": "ETN_SLO_2017_KPP_20261121.zip",
-   "size": 3406290,
-   "date": "20261121"
+   "name": "ETN_SLO_2017_KPP_20261226.zip",
+   "size": 3367654,
+   "date": "20261226"
   },
   "2018": {
-   "name": "ETN_SLO_2018_KPP_20261121.zip",
-   "size": 3257505,
-   "date": "20261121"
+   "name": "ETN_SLO_2018_KPP_20261226.zip",
+   "size": 3222244,
+   "date": "20261226"
   },
   "2019": {
-   "name": "ETN_SLO_2019_KPP_20261121.zip",
-   "size": 3722108,
-   "date": "20261121"
+   "name": "ETN_SLO_2019_KPP_20261226.zip",
+   "size": 3642253,
+   "date": "20261226"
   },
   "2020": {
-   "name": "ETN_SLO_2020_KPP_20261121.zip",
-   "size": 3376238,
-   "date": "20261121"
+   "name": "ETN_SLO_2020_KPP_20261226.zip",
+   "size": 3231175,
+   "date": "20261226"
   },
   "2021": {
-   "name": "ETN_SLO_2021_KPP_20261121.zip",
-   "size": 3770295,
-   "date": "20261121"
+   "name": "ETN_SLO_2021_KPP_20261226.zip",
+   "size": 3604562,
+   "date": "20261226"
   },
   "2022": {
-   "name": "ETN_SLO_2022_KPP_20261121.zip",
-   "size": 3811575,
-   "date": "20261121"
+   "name": "ETN_SLO_2022_KPP_20261226.zip",
+   "size": 3650633,
+   "date": "20261226"
   },
   "2023": {
-   "name": "ETN_SLO_2023_KPP_20261121.zip",
-   "size": 3238674,
-   "date": "20261121"
+   "name": "ETN_SLO_2023_KPP_20261226.zip",
+   "size": 3068300,
+   "date": "20261226"
   },
   "2024": {
-   "name": "ETN_SLO_2024_KPP_20261121.zip",
-   "size": 2602081,
-   "date": "20261121"
+   "name": "ETN_SLO_2024_KPP_20261226.zip",
+   "size": 2471632,
+   "date": "20261226"
   },
   "2025": {
-   "name": "ETN_SLO_2025_KPP_20261121.zip",
-   "size": 3182184,
-   "date": "20261121"
+   "name": "ETN_SLO_2025_KPP_20261226.zip",
+   "size": 3019269,
+   "date": "20261226"
   },
   "2026": {
-   "name": "ETN_SLO_2026_KPP_20261121.zip",
-   "size": 2684492,
-   "date": "20261121"
+   "name": "ETN_SLO_2026_KPP_20261226.zip",
+   "size": 2785267,
+   "date": "20261226"
   },
   "valuation": {
-   "name": "EV_MUNICIPAL_20261128",
-   "date": "20261128"
+   "name": "EV_MUNICIPAL_20261226",
+   "date": "20261226"
   }
  }
 }
