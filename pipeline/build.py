@@ -2,7 +2,8 @@
 
     python -m pipeline.build
 
-Reads data/raw/, writes web/data/{deals,details,meta}.json and status/latest.json.
+Reads data/raw/, writes web/data/{deals,details,meta}.json, the parcels and building parts of
+every sale to web/data/items/, and status/latest.json.
 One output row is one sale. A sale is classified from all the properties it covers,
 because ETN only records the price of the sale as a whole.
 """
@@ -11,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import shutil
 import unicodedata
 import zipfile
 from datetime import date, datetime, timezone
@@ -28,6 +30,7 @@ RAW = Path("data/raw")
 LEGACY = Path("data/archive/legacy_sales.zip")
 VALUATION = Path("data/valuation")
 OUT = Path("web/data")
+ITEMS, ITEMS_ZIP = OUT / "items", OUT / "items.zip"  # the archive travels between jobs as one file
 GEO = Path("web/geo")
 STATUS = Path("status/latest.json")
 MIN_DATE = pd.Timestamp(FIRST_YEAR, 1, 1)
@@ -73,6 +76,12 @@ HOUSE_AREA_FROM = 2014
 # TRZNOST_POSLA starts here. Earlier sales are 4 "undefined" only because nobody assessed them.
 MARKET_FLAG_FROM = 2015
 MARKET_UNDEFINED, MARKET_NOT_ASSESSED = 4, 6
+DEGREES = 1e5  # stored coordinates are whole numbers, this one keeps about a metre
+# GURS gave every property its current value on this day, so a later sale had it when signed.
+# The totals identify that valuation: new buildings move them by far less than a new model does.
+MODEL_FROM = "20250513"
+MODEL_TOTALS = {"units": 220.4e9, "parcels": 76.6e9}
+MODEL_DRIFT = 0.03
 PHASE_FINISHED = 7  # follows GRADBENA_FAZA 1-6, which ETN fills only for unfinished buildings
 
 FLAG_NEW, FLAG_PART, FLAG_BUNDLE, FLAG_VAT, FLAG_PARKING, FLAG_NO_PRICE, FLAG_BIG_LAND = 1, 2, 4, 8, 16, 32, 64
@@ -133,8 +142,15 @@ def read_valuation(parts: pd.DataFrame, land: pd.DataFrame) -> tuple[pd.DataFram
     """The prebuilt lookup, narrowed to the buildings and parcels that were sold."""
     info = json.loads((VALUATION / "valuation.json").read_text(encoding="utf8"))
     units = pd.read_parquet(VALUATION / "units.parquet")
+    totals = {"units": units.gv.astype("float64").sum()}
     units = units.merge(parts[["ko", "building"]].drop_duplicates(), on=["ko", "building"])
     parcels = pd.read_parquet(VALUATION / "parcels.parquet")
+    totals["parcels"] = parcels.gv.astype("float64").sum()
+    same_model = all(abs(totals[key] / MODEL_TOTALS[key] - 1) < MODEL_DRIFT for key in totals)
+    info["modelFrom"] = MODEL_FROM if same_model else ""
+    if not same_model:
+        # Until MODEL_FROM is updated by hand, the site stops saying that a value held at the sale.
+        print(f"::warning::GURS je očitno uvedel nove modele vrednotenja ({totals}), posodobite MODEL_FROM v pipeline/build.py.")
     parcels = parcels.merge(land[["ko", "parcel"]].drop_duplicates(), on=["ko", "parcel"])
     return units, parcels, info
 
@@ -207,13 +223,14 @@ def classify(deals: pd.DataFrame, parts: pd.DataFrame, land: pd.DataFrame) -> pd
     buildings["bundle"] = (buildings.buildings > 1) | ((buildings.flats > 0) & (buildings.main_parts > 1))
     buildings["big_land"] = buildings.land_area >= BIG_LAND_M2
 
-    # Land-only sales take the group holding most of the area.
+    # Land-only sales take the group holding most of the area. Where areas are missing, as often
+    # in 2010, the group with more parcels wins, so the result never depends on row order.
     only_land = land[~land.deal.isin(parts.deal)].copy()
     only_land = only_land[only_land.land_type.isin(LAND_GROUP)]
     only_land["group"] = only_land.land_type.map(LAND_GROUP)
-    by_group = only_land.groupby(["deal", "group"]).area.sum().rename("group_area").reset_index()
-    dominant = by_group.sort_values("group_area").drop_duplicates("deal", keep="last").set_index("deal")
-    biggest = only_land.sort_values("area").drop_duplicates("deal", keep="last").set_index("deal")
+    by_group = only_land.groupby(["deal", "group"]).area.agg(group_area="sum", plots="size").reset_index()
+    dominant = by_group.sort_values(["group_area", "plots", "group"]).drop_duplicates("deal", keep="last").set_index("deal")
+    biggest = only_land.sort_values(["area", "ko", "parcel"]).drop_duplicates("deal", keep="last").set_index("deal")
     plots = only_land.groupby("deal").agg(area=("area", "sum"), min_share=("share", "min"))
     plots["group"] = dominant.group
     plots = plots.join(biggest[["e", "n", "ko", "municipality", "parcel"]])
@@ -247,8 +264,11 @@ def drop_repeats(sales: pd.DataFrame, parts: pd.DataFrame, land: pd.DataFrame) -
 
 
 def add_values(sales: pd.DataFrame, parts: pd.DataFrame, land: pd.DataFrame, units: pd.DataFrame,
-               parcels: pd.DataFrame) -> pd.DataFrame:
-    """Sum the generalised value of everything in the sale, only when all of it matched."""
+               parcels: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Sum the generalised value of everything in the sale, only when all of it matched.
+
+    Also returns the building parts and parcels behind the sums, each with its own value.
+    """
     in_scope = parts[parts.deal.isin(sales.index)].merge(units, on=["ko", "building", "unit"], how="left", suffixes=("", "_ev"))
     in_scope["value"] = in_scope.gv * in_scope.share
     plots = land[land.deal.isin(sales.index)].merge(parcels, on=["ko", "parcel"], how="left")
@@ -262,7 +282,54 @@ def add_values(sales: pd.DataFrame, parts: pd.DataFrame, land: pd.DataFrame, uni
     extra = in_scope.sort_values("main", ascending=False).drop_duplicates("deal").set_index("deal")
     sales["construction"] = extra.construction.reindex(sales.index)
     sales["building_type"] = extra.building_type.reindex(sales.index)
-    return sales
+    return sales, in_scope, plots
+
+
+TO_WGS84 = Transformer.from_crs("EPSG:3794", "EPSG:4326", always_xy=True)
+
+
+def degrees(e: pd.Series, n: pd.Series) -> tuple[np.ndarray, np.ndarray]:
+    lon, lat = TO_WGS84.transform(e.to_numpy(), n.to_numpy())
+    inside = (lon > 13.3) & (lon < 16.7) & (lat > 45.3) & (lat < 47.0)
+    return np.where(inside, lon, np.nan), np.where(inside, lat, np.nan)
+
+
+def write_items(sales: pd.DataFrame, parts: pd.DataFrame, plots: pd.DataFrame) -> None:
+    """What each sale covers, one file per cadastral community of the sale.
+
+    A page needs this only for the sale someone opens, so it must not weigh on the first visit.
+    Rows: part  [ko, building, unit, type, area, share, value, x, y]
+          parcel [ko, number, type, area, share, value, x, y]
+    Here ko is 0 when it is the file's own, and the area is that of the whole part or parcel.
+    """
+    home = sales.ko.fillna(0).astype(int)
+
+    def rows(table: pd.DataFrame, columns: list[str], area: pd.Series) -> dict[str, list]:
+        lon, lat = degrees(table.e, table.n)
+        place = table.ko.astype(int)
+        lists = zip(
+            table.deal, place.where(place != table.deal.map(home), 0).tolist(), *(table[c].tolist() for c in columns),
+            rounded(area, 1), rounded(table.share, 6), rounded(table.value),
+            rounded(pd.Series(lon) * DEGREES), rounded(pd.Series(lat) * DEGREES),
+        )
+        by_deal: dict[str, list] = {}
+        for deal, *row in lists:
+            by_deal.setdefault(deal, []).append(row)
+        return by_deal
+
+    # The main part leads, then the order the sale was reported in.
+    parts = parts.sort_values(["deal", "main"], ascending=[True, False], kind="stable")
+    buildings = rows(parts, ["building", "unit", "part_type"], parts.useful_area.fillna(parts.floor_area))
+    land = rows(plots, ["parcel", "land_type"], plots.parcel_area)
+
+    shutil.rmtree(ITEMS, ignore_errors=True)
+    ITEMS.mkdir(parents=True)
+    with zipfile.ZipFile(ITEMS_ZIP, "w", zipfile.ZIP_DEFLATED) as archive:
+        for ko, deals in home.groupby(home).groups.items():
+            content = json.dumps({deal: [buildings.get(deal, []), land.get(deal, [])] for deal in deals},
+                                 separators=(",", ":"), ensure_ascii=False)
+            (ITEMS / f"{ko}.json").write_text(content, encoding="utf8")
+            archive.writestr(f"{ko}.json", content)
 
 
 def main() -> None:
@@ -311,7 +378,7 @@ def main() -> None:
         "deal": land.ID_POSLA,
         "ko": pd.to_numeric(land.SIFRA_KO, errors="coerce").fillna(0).astype(np.int32),
         "municipality": land.OBCINA,
-        "parcel": land.PARCELNA_STEVILKA.str.replace("*", "", regex=False).str.strip(),
+        "parcel": land.PARCELNA_STEVILKA.str.strip(),   # *141 and 141 are two different parcels
         "land_type": pd.to_numeric(land.VRSTA_ZEMLJISCA, errors="coerce").fillna(0).astype(int),
         "share": fraction(land.PRODANI_DELEZ_PARCELE),
         "parcel_area": number(land.POVRSINA_PARCELE),
@@ -325,14 +392,8 @@ def main() -> None:
     parts = parts.merge(units[["ko", "building", "unit", "construction", "building_type"]], on=["ko", "building", "unit"], how="left")
 
     sales = drop_repeats(classify(deals, parts, land), parts, land)
-    sales = add_values(sales, parts, land, units, parcels)
-
-    # Location
-    to_wgs84 = Transformer.from_crs("EPSG:3794", "EPSG:4326", always_xy=True)
-    lon, lat = to_wgs84.transform(sales.e.to_numpy(), sales.n.to_numpy())
-    inside = (lon > 13.3) & (lon < 16.7) & (lat > 45.3) & (lat < 47.0)
-    sales["lon"] = np.where(inside, lon, np.nan)
-    sales["lat"] = np.where(inside, lat, np.nan)
+    sales, sold_parts, sold_plots = add_values(sales, parts, land, units, parcels)
+    sales["lon"], sales["lat"] = degrees(sales.e, sales.n)
 
     # Municipality: ETN name, else the most common one in the same cadastral community.
     sales["muni"] = sales.municipality.fillna("").map(lambda s: municipality_by_name.get(plain(s).strip(), 0))
@@ -362,6 +423,7 @@ def main() -> None:
     built = sales.built.where(sales.built.between(1500, date.today().year + 3)).fillna(0).astype(int)
 
     sales = sales.assign(bits=bits, built=built).sort_values(["group", "muni", "date"])
+    write_items(sales, sold_parts, sold_plots)
     write_outputs(sales, municipalities, cadastral, valuation, total_rows)
 
 
@@ -376,8 +438,8 @@ def write_sales(sales, month, entry_age, suffix) -> None:
     columns = {
         "t": sales.group.astype(int).tolist(),
         "m": month.astype(int).tolist(),
-        "x": rounded(sales.lon * 1e4),
-        "y": rounded(sales.lat * 1e4),
+        "x": rounded(sales.lon * DEGREES),
+        "y": rounded(sales.lat * DEGREES),
         "p": rounded(sales.price),
         "a": rounded(sales.area, 1),
         "g": rounded(sales.gv),
@@ -395,7 +457,7 @@ def write_sales(sales, month, entry_age, suffix) -> None:
         "u": entry_age.tolist(),
         "z": sales.phase.fillna(0).astype(int).tolist(),
     }
-    (OUT / f"deals{suffix}.json").write_text(json.dumps({"n": len(sales), "cols": columns}, separators=(",", ":")), encoding="utf8")
+    (OUT / f"deals{suffix}.json").write_text(json.dumps({"n": len(sales), "degrees": DEGREES, "cols": columns}, separators=(",", ":")), encoding="utf8")
 
     addresses = (sales.street.where(sales.street.fillna("") != "", sales.settlement).fillna("") + " " + sales.house_no.fillna("")).str.strip()
     place = sales.settlement.fillna("")
@@ -449,6 +511,7 @@ def write_outputs(sales, municipalities, cadastral, valuation, total_rows) -> No
     meta = dict(summary)
     meta["houseAreaFrom"] = HOUSE_AREA_FROM
     meta["recentFrom"] = RECENT_FROM
+    meta["modelFrom"] = valuation["modelFrom"]
     meta["types"] = {str(k): v for k, v in TYPE_LABELS.items()}
     meta["municipalities"] = {str(k): v for k, v in municipalities.items()}
     meta["cadastral"] = {str(k): v for k, v in cadastral.items()}
@@ -471,7 +534,7 @@ def write_outputs(sales, municipalities, cadastral, valuation, total_rows) -> No
     STATUS.parent.mkdir(exist_ok=True)
     STATUS.write_text(json.dumps({"summary": summary, "salesByYear": by_year, "sources": sources}, indent=1, ensure_ascii=False) + "\n", encoding="utf8")
     print(json.dumps(summary, indent=1))
-    for path in sorted(OUT.glob("*.json")):
+    for path in sorted([*OUT.glob("*.json"), ITEMS_ZIP]):
         print(path.name, f"{path.stat().st_size / 1e6:.1f} MB")
 
 

@@ -74,7 +74,7 @@ try {
     Run $python -m pipeline.download
     Run $python -m pipeline.build
 
-    $data = (Get-ChildItem web/data/*.json).FullName
+    $data = @((Get-ChildItem web/data/*.json).FullName) + (Get-Item web/data/items.zip).FullName
     Run gh release upload site-data @data --clobber
 
     Run git add status/latest.json

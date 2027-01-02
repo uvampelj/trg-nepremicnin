@@ -1,16 +1,18 @@
 import {
-  FINISHED, HOUSE, KINDS, MARKETS, MIN_SAMPLE, PHASES, TYPE_IDS, analyse, defaultState, housesByLand, loadDetails, loadOlder, loadStore,
-  median, metricValue, quarterLabel, regions, select,
+  FINISHED, HOUSE, KINDS, LAND_TYPES, MARKETS, MIN_SAMPLE, PART_TYPES, PHASES, TYPE_IDS, analyse, defaultState, housesByLand, loadDetails,
+  loadItems, loadOlder, loadStore, median, metricValue, quarterLabel, regions, select,
 } from './store.js';
-import { METRICS, count, money, percent, perM2, ratio } from './scale.js';
+import { METRICS, count, dealWord, euros, money, percent, perM2, ratio } from './scale.js';
+import { BASES } from './cadastre.js';
 import { SalesMap } from './map.js';
 import { hideTip, histogram, lineChart, showTip, stackedColumns, table } from './charts.js';
 
 const $ = (id) => document.getElementById(id);
 const seriesColor = (t) => `var(--s${t})`;
-const LAND_TYPES = new Set([3, 4, 5, 6]);
+const LAND_GROUPS = new Set([3, 4, 5, 6]);
 const TIP_DEALS = 5;   // sales listed in the tooltip of a shared point
-const TIP_FACTS = 7;   // facts about a single sale; the popup shows them all
+const TIP_FACTS = 7;   // facts about a single sale; its panel shows them all
+const MAX_ROWS = 200;  // parcels and parts listed for one sale
 
 let store, state, map, lists, stats, analysis;
 let stackBy = 'n';
@@ -71,6 +73,8 @@ function writeHash() {
   if (state.mode !== 'heat') q.set('m', state.mode);
   if (state.metric !== 'em') q.set('x', state.metric);
   if (state.level !== 'o') q.set('l', state.level);
+  if (state.base !== 'map') q.set('s', state.base);
+  if (!state.parcels) q.set('bp', 1);
   const hash = q.toString();
   history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
 }
@@ -97,6 +101,8 @@ function readHash() {
   if (['areas', 'points'].includes(q.get('m'))) state.mode = q.get('m');
   if (METRICS[q.get('x')]) state.metric = q.get('x');
   if (q.get('l') === 'k') state.level = 'k';
+  if (Object.hasOwn(BASES, q.get('s'))) state.base = q.get('s');
+  state.parcels = !q.has('bp');
 }
 
 /* Filter controls ------------------------------------------------------- */
@@ -191,6 +197,13 @@ function buildControls() {
   segment($('f-mode'), () => state.mode, (v) => { state.mode = v; if (v === 'heat' && !METRICS[state.metric].heat) state.metric = 'em'; });
   segment($('f-metric'), () => state.metric, (v) => { state.metric = v; if (!METRICS[v].heat && state.mode === 'heat') state.mode = 'areas'; });
   segment($('f-level'), () => state.level, (v) => { state.level = v; });
+  $('f-base').innerHTML = Object.entries(BASES).map(([id, base]) => `<button type="button" data-v="${id}">${base.label}</button>`).join('');
+  segment($('f-base'), () => state.base, (v) => { state.base = v; });
+  $('show-parcels').addEventListener('click', () => { state.parcels = !state.parcels; changed(); });
+  $('layers-toggle').addEventListener('click', () => {
+    const open = $('layers').classList.toggle('is-open');
+    $('layers-toggle').setAttribute('aria-expanded', open);
+  });
   segment($('stack-by'), () => stackBy, (v) => { stackBy = v; });
 
   rangePair('y0', 'y1', store.firstYear, store.lastYear, (low, high) => { state.y0 = low; state.y1 = high; });
@@ -231,8 +244,8 @@ function buildControls() {
   $('include-bundle').addEventListener('change', (e) => { state.includeBundle = e.target.checked; changed(); });
   $('reset').addEventListener('click', () => {
     stopPlay();
-    const { mode, metric, level } = state;
-    state = { ...defaultState(store), mode, metric, level };
+    const { mode, metric, level, base, parcels } = state;
+    state = { ...defaultState(store), mode, metric, level, base, parcels };
     map.resetView();
     changed();
   });
@@ -282,7 +295,7 @@ function syncControls() {
   const tick = (host, set) => host.querySelectorAll('input').forEach((c) => { c.checked = set.has(Number(c.dataset.id)); });
   tick($('f-kinds'), state.kinds);
   tick($('f-markets'), state.markets);
-  ['f-build', 'f-fresh', 'f-mode', 'f-metric', 'f-level', 'stack-by'].forEach((id) => $(id).sync());
+  ['f-build', 'f-fresh', 'f-mode', 'f-metric', 'f-level', 'f-base', 'stack-by'].forEach((id) => $(id).sync());
   $('fresh-note').textContent = state.fresh
     ? `Vpisano v ETN od ${entryDate(state.fresh - 1)} do ${entryDate(0)}.`
     : `Zadnji vpis v ETN: ${entryDate(0)}.`;
@@ -305,7 +318,8 @@ function syncControls() {
   chip.hidden = !state.area;
   chip.textContent = state.area ? `${areaName(state.area)} ×` : '';
 
-  const classesChosen = new Set([...state.types].map((t) => (LAND_TYPES.has(t) ? t : 0)));
+  $('show-parcels').setAttribute('aria-pressed', state.parcels);
+  const classesChosen = new Set([...state.types].map((t) => (LAND_GROUPS.has(t) ? t : 0)));
   const perArea = ['em', 'bm', 'growth'].includes(state.metric);
   const mixed = perArea && classesChosen.size > 1;
   const hint = $('map-hint');
@@ -389,6 +403,7 @@ function render() {
   analysis = analyse(store, state, lists);
   stats = regions(store, state, lists.map, state.level);
   syncControls();
+  if (state.mode !== 'points') closeDeal();
   map.update({ state, list: lists.map, stats });
   renderKpis();
   renderCharts();
@@ -655,7 +670,7 @@ function dealPlace(d, i) {
 const squareMetres = (v) => `${v.toLocaleString('sl-SI', { maximumFractionDigits: 1, useGrouping: 'always' })} m²`;
 
 function dealFacts(d, i) {
-  const isLand = LAND_TYPES.has(store.t[i]);
+  const isLand = LAND_GROUPS.has(store.t[i]);
   const farm = d.farm[i] ? `, od tega ${squareMetres(d.farm[i])} kmetijsko in gozd` : '';
   const soldAreaOnly = store.t[i] === HOUSE && store.firstYear + Math.floor(store.m[i] / 12) < store.meta.houseAreaFrom;
   // A finished used home is the normal case and not worth a line.
@@ -663,16 +678,13 @@ function dealFacts(d, i) {
   const areaLabel = isLand ? 'Površina' : soldAreaOnly ? 'Prodana površina' : 'Uporabna površina';
   const facts = [
     ['Pogodba', dealDate(d, i)],
-    ['Cena', money(store.p[i])],
+    ['Cena', euros(store.p[i])],
     [areaLabel, store.a[i] ? squareMetres(store.a[i]) : ''],
     ['Skupna površina', store.d[i] > store.a[i] ? squareMetres(store.d[i]) : ''],
     ['Zemljišče', store.l[i] && !isLand ? squareMetres(store.l[i]) + farm : ''],
     ['Cena na m²', Number.isFinite(store.em[i]) ? perM2(store.em[i]) : ''],
     ['Ob prodaji', phase],
     ['Brez zemljišča', store.t[i] === HOUSE && Number.isFinite(store.bm[i]) ? `približno ${perM2(store.bm[i])}` : ''],
-    ['Vrednost GURS', store.g[i] ? money(store.g[i]) : ''],
-    ['Od tega zemljišče', store.g[i] && store.h[i] && !isLand ? `${Math.round((store.h[i] / store.g[i]) * 100)} %` : ''],
-    ['Cena / GURS', Number.isFinite(store.ratio[i]) ? ratio(store.ratio[i]) : ''],
     ['Leto izgradnje', store.b[i] || ''],
     ['Konstrukcija', store.c[i] ? store.meta.construction[store.c[i]] : ''],
     ['Posel', KINDS[store.v[i]]],
@@ -680,13 +692,6 @@ function dealFacts(d, i) {
     ['Vpis v ETN', entryDate(store.u[i])],
   ];
   return facts.filter(([, value]) => value);
-}
-
-function dealWord(n) {
-  const tail = n % 100;
-  if (tail === 1) return 'posel';
-  if (tail === 2) return 'posla';
-  return tail === 3 || tail === 4 ? 'posli' : 'poslov';
 }
 
 let hoveredSpot = null;
@@ -697,7 +702,7 @@ async function hoverSpot(list, event) {
   const d = await loadDetails(store);
   if (hoveredSpot !== list) return;
   const [i] = list;
-  // Coordinates are rounded to about 10 m, so one dot can hold neighbouring house numbers.
+  // A building can have several house numbers, and all its sales share one dot.
   const oneAddress = new Set(list.map((sale) => dealPlace(d, sale).toLowerCase())).size === 1;
   const title = `<div class="tip-title">${oneAddress ? dealPlace(d, i) : store.meta.municipalities[store.o[i]]}</div>`;
   if (list.length === 1) {
@@ -727,23 +732,126 @@ function renderLegend(legend) {
   host.innerHTML = `<h4>${legend.title}</h4>${scale}${legend.note ? `<p>${legend.note}</p>` : ''}`;
 }
 
+function hoverParcel(parcel, event) {
+  const name = store.meta.cadastral[parcel.KO_ID];
+  showTip(`<div class="tip-title">Parcela ${parcel.KO_ID} ${parcel.ST_PARCELE}</div>`
+    + (name ? tipRow('Katastrska občina', name) : '') + tipRow('Površina', squareMetres(parcel.POVRSINA)), event.clientX, event.clientY);
+}
+
+/* One sale -------------------------------------------------------------- */
+
+let openDeal = null;   // the request in progress or on show, so a late answer cannot replace a newer one
+
+const itemName = (item) => {
+  if (!item.number) return 'Ni v katastru';
+  return item.kind === 'parcel' ? `${item.ko} ${item.number}` : `${item.ko}-${item.number}-${item.unit}`;
+};
+
+function itemRow(item, at) {
+  const kind = item.kind === 'parcel' ? LAND_TYPES[item.type] : PART_TYPES[item.type];
+  const share = item.share < 1 ? `delež ${(item.share * 100).toLocaleString('sl-SI', { maximumFractionDigits: 2 })} %` : '';
+  return `<tr data-at="${at}" tabindex="0">
+    <td><b>${itemName(item)}</b><small>${[kind, share].filter(Boolean).join(', ')}</small></td>
+    <td class="num">${item.area ? squareMetres(item.area) : '–'}</td>
+    <td class="num">${item.value ? euros(item.value) : '–'}</td></tr>`;
+}
+
+// When GURS set these values decides whether they already held on the day of the sale.
+function valueNote(i, date, items) {
+  const { modelFrom } = store.meta;
+  const notes = [];
+  if (modelFrom && date.replaceAll('-', '') >= modelFrom) notes.push(`GURS je te vrednosti pripisal ${formatDate(modelFrom)}, zato so praviloma veljale tudi ob prodaji.`);
+  else notes.push(`To so današnje vrednosti${modelFrom ? `, pripisane ${formatDate(modelFrom)}` : ''}. Ob prodaji so veljale druge, ki jih GURS v odprtih podatkih ne objavlja.`);
+  if (store.z[i] > 0 && store.z[i] < FINISHED) notes.push('Stavba je bila prodana nedokončana, vrednost pa velja za današnje stanje.');
+  if (items.some((item) => !item.value)) notes.push('Kjer vrednosti ni, se je nepremičnina po prodaji spremenila ali je GURS ne vrednoti, zato skupna vrednost ni popolna.');
+  return notes.join(' ');
+}
+
+function itemsTable(i, date, items) {
+  const groups = [['building', 'Stavbe'], ['parcel', 'Zemljišča']]
+    .map(([kind, label]) => ({ label, rows: items.filter((item) => item.kind === kind) })).filter((group) => group.rows.length);
+  const sum = (rows) => rows.reduce((total, item) => total + item.value, 0);
+  const total = sum(items);
+  const complete = items.every((item) => item.value);
+  let left = MAX_ROWS;
+  const body = groups.map(({ label, rows }) => {
+    const shown = rows.slice(0, left);
+    left -= shown.length;
+    const share = complete && groups.length > 1 ? ` · ${Math.round((sum(rows) / total) * 100)} %` : '';
+    const hidden = rows.length > shown.length ? `<tr><td colspan="3"><small>in še ${count(rows.length - shown.length)}</small></td></tr>` : '';
+    return `<tbody><tr class="group-row"><th scope="rowgroup" colspan="2">${label}${share}</th><td class="num">${sum(rows) ? euros(sum(rows)) : '–'}</td></tr>
+      ${shown.map((item) => itemRow(item, items.indexOf(item))).join('')}${hidden}</tbody>`;
+  }).join('');
+  const against = Number.isFinite(store.ratio[i])
+    ? `<tr><th scope="row" colspan="2">Pogodbena cena / vrednost GURS</th><td class="num">${ratio(store.ratio[i])}</td></tr>` : '';
+  return `<section class="sold"><h4>Kaj je bilo prodano</h4>
+    <table><thead><tr><th>Oznaka v katastru</th><th class="num">Površina</th><th class="num">Vrednost GURS</th></tr></thead>${body}
+      <tfoot><tr class="total"><th scope="row" colspan="2">${complete ? 'Skupaj' : 'Skupaj, nepopolno'}</th><td class="num">${total ? euros(total) : '–'}</td></tr>${against}</tfoot></table>
+    <p class="sold-note">${valueNote(i, date, items)}</p><p class="sold-note" id="outline-note" hidden></p></section>`;
+}
+
+function outlineNote({ reachable, missing }) {
+  if (!reachable) return 'Katastrska storitev GURS se ne odziva, zato obrisi niso izrisani. Krogi kažejo lego nepremičnin po ETN.';
+  if (!missing.length) return '';
+  const names = missing.slice(0, 6).map((group) => (group.number ? `${group.ko} ${group.number}` : 'stavba brez številke')).join(', ');
+  return `Obrisa nima: ${names}${missing.length > 6 ? ` in še ${count(missing.length - 6)}` : ''}. Nepremičnina še ni v katastru ali pa je pred letom 2022 dobila drugo oznako. Krog kaže lego po ETN.`;
+}
+
+const onPhone = () => matchMedia('(max-width: 1000px)').matches;
+
 async function showDeal(list, at = 0) {
+  const request = openDeal = {};
   const d = await loadDetails(store);
   const i = list[at];
-  const parts = dealFacts(d, i).map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`);
+  const items = await loadItems(store, i, d.id[i]).catch((error) => { console.error(error); return null; });
+  if (openDeal !== request) return;
+
+  const date = `${store.firstYear + Math.floor(store.m[i] / 12)}-${String((store.m[i] % 12) + 1).padStart(2, '0')}-${String(d.day[i]).padStart(2, '0')}`;
+  const facts = dealFacts(d, i).map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`);
   const newBuild = store.f[i] & 1 ? ' · novogradnja' : '';
   const pager = list.length > 1 ? `<div class="deal-pager">
     <button type="button" data-step="-1" aria-label="Prejšnji posel">‹</button>
-    <span>${at + 1} od ${count(list.length)}</span>
+    <span>${at + 1} od ${count(list.length)} na tej točki</span>
     <button type="button" data-step="1" aria-label="Naslednji posel">›</button></div>` : '';
-  const box = map.popup([store.lon[i], store.lat[i]], `<div class="deal">
-    <p class="eyebrow">${typeName(store.t[i])}${newBuild}</p>
-    <h4>${dealPlace(d, i)}</h4>
-    <p class="deal-sub">${store.meta.municipalities[store.o[i]] || ''}${store.meta.cadastral[store.k[i]] ? ` · k. o. ${store.meta.cadastral[store.k[i]]}` : ''}</p>
-    <dl>${parts.join('')}</dl>${pager}</div>`);
+  const box = $('deal');
+  box.innerHTML = `<header>
+      <div><p class="eyebrow">${typeName(store.t[i])}${newBuild}</p>
+      <h3>${dealPlace(d, i)}</h3>
+      <p class="deal-sub">${store.meta.municipalities[store.o[i]] || ''}${store.meta.cadastral[store.k[i]] ? ` · k. o. ${store.k[i]} ${store.meta.cadastral[store.k[i]]}` : ''}</p></div>
+      <button class="ghost" type="button" data-close>Zapri</button>
+    </header>${pager}
+    <dl>${facts.join('')}</dl>
+    ${items ? itemsTable(i, date, items) : '<p class="sold-note">Seznama parcel in stavb ni bilo mogoče naložiti.</p>'}
+    <button class="link" id="deal-back" type="button" hidden>Nazaj na prejšnji pogled zemljevida</button>`;
+  box.hidden = false;
+  box.scrollTop = 0;
+
   for (const button of box.querySelectorAll('[data-step]')) {
     button.addEventListener('click', () => showDeal(list, (at + Number(button.dataset.step) + list.length) % list.length));
   }
+  box.querySelector('[data-close]').addEventListener('click', () => closeDeal());
+  $('deal-back').addEventListener('click', () => closeDeal(true));
+  for (const row of box.querySelectorAll('[data-at]')) {
+    const item = items[row.dataset.at];
+    for (const type of ['mouseenter', 'focus', 'click']) row.addEventListener(type, () => map.pickItem(item));
+    for (const type of ['mouseleave', 'blur']) row.addEventListener(type, () => map.pickItem(null));
+  }
+
+  const drawn = await map.showSale(items || [], date, onPhone() ? box.offsetHeight : 0);
+  if (openDeal !== request || !drawn) return;
+  $('deal-back').hidden = !map.returnTo;
+  const note = $('outline-note');
+  if (note) {
+    note.textContent = outlineNote(drawn);
+    note.hidden = !note.textContent;
+  }
+}
+
+function closeDeal(goBack = false) {
+  if (!openDeal) return;
+  openDeal = null;
+  $('deal').hidden = true;
+  map.closeSale(goBack);
 }
 
 async function downloadCsv() {
@@ -799,7 +907,10 @@ async function start() {
       if (state.area) map.focusArea(state.area);   // a second click clears the choice and stays put
     },
     onDeal: showDeal,
+    onParcel: hoverParcel,
+    onZoom: (near) => { $('parcels-note').hidden = near || !state.parcels; },
   });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('method').open) closeDeal(); });
   render();
   $('loading').hidden = true;
   if (state.area) map.focusArea(state.area);

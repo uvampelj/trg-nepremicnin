@@ -8,10 +8,12 @@ deployment. Whichever was built later goes out.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
 import urllib.request
+import zipfile
 from pathlib import Path
 
 OUT = Path("web/data")
@@ -45,6 +47,11 @@ def main() -> None:
         data = get(f"{base}/{name}.json")
         (OUT / f"{name}.json").write_bytes(data)
         print(f"{name}.json {len(data) / 1e6:.1f} MB")
+    items = get(f"{base}/items.zip")
+    (OUT / "items.zip").write_bytes(items)
+    with zipfile.ZipFile(io.BytesIO(items)) as archive:
+        archive.extractall(OUT / "items")
+        print(f"items.zip {len(items) / 1e6:.1f} MB, {len(archive.namelist())} files")
 
 
 if __name__ == "__main__":

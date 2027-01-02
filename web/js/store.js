@@ -91,7 +91,7 @@ export function quantile(sorted, q) {
   return sorted[low] + (sorted[high] - sorted[low]) * (at - low);
 }
 
-function salesColumns({ n, cols: c }) {
+function salesColumns({ n, degrees = 1e4, cols: c }) {
   const store = {
     t: Uint8Array.from(c.t), m: Uint16Array.from(c.m), o: Uint16Array.from(c.o), k: Uint16Array.from(c.k),
     f: Uint8Array.from(c.f), v: Uint8Array.from(c.v), r: Uint8Array.from(c.r), b: Uint16Array.from(c.b),
@@ -102,7 +102,7 @@ function salesColumns({ n, cols: c }) {
     em: new Float32Array(n), bm: new Float32Array(n), ratio: new Float32Array(n),
   };
   for (let i = 0; i < n; i++) {
-    const lon = c.x[i] / 1e4, lat = c.y[i] / 1e4;
+    const lon = c.x[i] / degrees, lat = c.y[i] / degrees;
     store.lon[i] = lon;
     store.lat[i] = lat;
     if (lon) [store.mx[i], store.my[i]] = mercator(lon, lat);
@@ -178,6 +178,8 @@ export function defaultState(store) {
     mode: 'heat',
     metric: 'em',
     level: 'o',
+    base: 'map',
+    parcels: true,
   };
 }
 
@@ -409,4 +411,30 @@ export function loadDetails(store) {
     details = Promise.all([details, json('data/details-old.json')]).then(([recent, older]) => joinDetails(recent, older));
   }
   return details;
+}
+
+export const PART_TYPES = {
+  1: 'hiša', 2: 'stanovanje', 3: 'parkirno mesto', 4: 'garaža', 13: 'kmetijska stavba', 14: 'pomožni prostor', 15: 'drug del stavbe',
+};
+export const LAND_TYPES = {
+  1: 'stavbno zemljišče', 2: 'stavbno zemljišče', 3: 'stavbno zemljišče', 4: 'infrastruktura', 5: 'zemljišče ob stavbi',
+  6: 'cesta ali parkirišče', 7: 'kmetijsko zemljišče', 8: 'trajni nasad', 9: 'gozd', 10: 'neplodno zemljišče',
+};
+
+const files = new Map();
+
+// The building parts and parcels of one sale. Values already count only the share that was sold.
+export async function loadItems(store, i, deal) {
+  const home = store.k[i];
+  if (!files.has(home)) {
+    files.set(home, json(`data/items/${home}.json`).catch((error) => { files.delete(home); throw error; }));
+  }
+  const [parts, parcels] = (await files.get(home))[deal] || [[], []];
+  const place = (x, y) => ({ lon: x / 1e5, lat: y / 1e5 });
+  return [
+    ...parts.map(([ko, number, unit, type, area, share, value, x, y]) => (
+      { kind: 'building', ko: ko || home, number, unit, type, area, share, value, ...place(x, y) })),
+    ...parcels.map(([ko, number, type, area, share, value, x, y]) => (
+      { kind: 'parcel', ko: ko || home, number, type, area, share, value, ...place(x, y) })),
+  ];
 }

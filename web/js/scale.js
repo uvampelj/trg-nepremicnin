@@ -7,6 +7,15 @@ const twoDigits = new Intl.NumberFormat('sl-SI', { minimumFractionDigits: 2, max
 
 export const count = (v) => whole.format(v);
 
+export function dealWord(n) {
+  const tail = n % 100;
+  if (tail === 1) return 'posel';
+  if (tail === 2) return 'posla';
+  return tail === 3 || tail === 4 ? 'posli' : 'poslov';
+}
+
+export const euros = (v) => `${whole.format(v)} €`;
+
 export function money(v) {
   if (!Number.isFinite(v)) return '–';
   if (Math.abs(v) >= 1e9) return `${oneDigit.format(v / 1e9)} mrd €`;

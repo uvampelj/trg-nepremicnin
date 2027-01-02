@@ -112,7 +112,7 @@ def build(frames: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, pd.DataFrame]:
     parcels = frames["parcela"].drop_duplicates("EID_PARCELA")
     parcels = pd.DataFrame({
         "ko": parcels.KO_SIFKO.astype("int32"),
-        "parcel": parcels.PARCELA.str.replace("*", "", regex=False).str.strip(),
+        "parcel": parcels.PARCELA.str.strip(),   # *141 and 141 are two different parcels
         "gv": parcels.EID_PARCELA.map(values).astype("float32"),
     }).drop_duplicates(["ko", "parcel"])
     return units, parcels

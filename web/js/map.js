@@ -1,7 +1,8 @@
 // MapLibre map with three views of the same selection: a kernel-smoothed heat surface,
 // area polygons and individual sales.
 import { fromMercator, median, metricValue, quantile } from './store.js';
-import { METRICS, classes, count, lookup, ramp } from './scale.js';
+import { METRICS, classes, count, dealWord, euros, lookup, ramp } from './scale.js';
+import { BASES, PARCEL_TILES, PARCEL_ZOOM, TOPO_ZOOM, outlineKey, outlines } from './cadastre.js';
 
 const STYLES = {
   light: 'https://tiles.openfreemap.org/styles/positron',
@@ -11,6 +12,21 @@ const PAINT = {
   light: { background: '#f1ede3', water: '#cdd9dc', line: '#191814', noData: 'rgba(25,24,20,0.04)', accent: '#c8401a', ring: '#fbf9f4' },
   dark: { background: '#101419', water: '#0a0e12', line: '#eceae3', noData: 'rgba(236,234,227,0.04)', accent: '#f0743f', ring: '#14181d' },
 };
+// Parcel lines have to read on a pale map, on dark woods and on a busy topographic print.
+const PARCEL_INK = {
+  photo: { line: '#ffe45c', opacity: 0.8, text: '#ffffff', halo: 'rgba(0,0,0,0.75)' },
+  topo: { line: '#9a3fb0', opacity: 0.9, text: '#5d1569', halo: 'rgba(255,255,255,0.9)' },
+  relief: { line: '#191814', opacity: 0.55, text: '#191814', halo: 'rgba(255,255,255,0.85)' },
+};
+// How street and place names change over an image. The topographic map has its own printed on it.
+const NAME_PAINT = {
+  photo: { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,0.7)', 'text-halo-width': 1.3 },
+  topo: { 'text-opacity': ['step', ['zoom'], 0, TOPO_ZOOM, 1], 'icon-opacity': ['step', ['zoom'], 0, TOPO_ZOOM, 1] },
+};
+const NAME_KEYS = Object.values(NAME_PAINT).flatMap(Object.keys);
+const NAMES = /^(highway[-_]name|label_|place_)/;   // streets and places, the part of the base map worth keeping over imagery
+const NEAR = [13, 16];    // between these zooms the price colours fade, so the ground below shows
+const SALE_ZOOM = 18.5;
 const SLOVENIA = [[13.37, 45.42], [16.61, 46.88]];
 const MAX_POINTS = 40000;
 const FEW_POINTS = 1000;  // a selection this small gets bigger dots, or it vanishes at country zoom
@@ -70,7 +86,7 @@ export class SalesMap {
       bounds: SLOVENIA,
       fitBoundsOptions: { padding: 24 },
       minZoom: 6.5,
-      maxZoom: 17,
+      maxZoom: 20,
       maxBounds: [[10.5, 44], [19, 48.2]],
       dragRotate: false,
       pitchWithRotate: false,
@@ -97,7 +113,10 @@ export class SalesMap {
       if (this.view.state.mode === 'points') this.drawPoints();
       if (this.view.state.mode === 'areas') this.paintAreas();
       if (crossed) this.handlers.onLevel(level);
+      this.handlers.onZoom(this.parcelsInReach());
     });
+    // The way back from a sale is only offered until the map is moved by hand.
+    this.map.on('movestart', (e) => { if (e.originalEvent) this.returnTo = null; });
     this.bindPointer();
   }
 
@@ -118,7 +137,6 @@ export class SalesMap {
     map.on('click', (e) => {
       const spot = this.pointsOn() ? this.spotAt(e.point) : null;
       if (!spot) return;
-      this.opened = spot;
       this.handlers.onSpot(null);
       this.handlers.onDeal(spot);
     });
@@ -148,7 +166,18 @@ export class SalesMap {
     map.setPaintProperty('background', 'background-color', paint.background);
     if (map.getLayer('water')) map.setPaintProperty('water', 'fill-color', paint.water);
     this.localiseLabels();
-    const labels = map.getStyle().layers.find((l) => /^(label_|place_)/.test(l.id))?.id;
+    const { layers } = map.getStyle();
+    const labels = layers.find((l) => /^(label_|place_)/.test(l.id))?.id;
+    this.names = layers.filter((l) => l.type === 'symbol' && NAMES.test(l.id))
+      .map(({ id, paint: own = {} }) => ({ id, own: Object.fromEntries(NAME_KEYS.map((key) => [key, own[key]])) }));
+
+    for (const [name, base] of Object.entries(BASES)) {
+      base.layers.forEach(({ source, zooms }, at) => {
+        const id = `base-${name}-${at}`;
+        map.addSource(id, source);
+        map.addLayer({ id, type: 'raster', source: id, ...zooms, layout: { visibility: 'none' } }, this.names[0]?.id);
+      });
+    }
 
     for (const level of ['o', 'k']) {
       const ids = this.ids(level);
@@ -172,7 +201,7 @@ export class SalesMap {
     map.addSource('heat', { type: 'canvas', canvas: this.canvas, coordinates: this.heatCorners || [[0, 1], [1, 1], [1, 0], [0, 0]], animate: false });
     map.addLayer({
       id: 'heat', type: 'raster', source: 'heat',
-      paint: { 'raster-opacity': 0.86, 'raster-resampling': 'linear', 'raster-fade-duration': 0 },
+      paint: { 'raster-opacity': ['interpolate', ['linear'], ['zoom'], NEAR[0], 0.86, NEAR[1], 0.35], 'raster-resampling': 'linear', 'raster-fade-duration': 0 },
       layout: { visibility: 'none' },
     }, labels);
 
@@ -194,6 +223,9 @@ export class SalesMap {
       paint: { 'line-color': paint.line, 'line-opacity': 0.55, 'line-width': 1 },
     }, labels);
 
+    this.installParcels(labels);
+    this.installSale(paint);
+
     map.addSource('points', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({
       id: 'points', type: 'circle', source: 'points',
@@ -205,9 +237,187 @@ export class SalesMap {
       },
       layout: { visibility: 'none' },
     });
+    map.addLayer({
+      id: 'sale-label', type: 'symbol', source: 'sale-labels',
+      layout: {
+        'text-field': ['format', ['get', 'name'], { 'text-font': ['literal', ['Noto Sans Bold']] }, '\n', {}, ['get', 'value'], {}],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 14, 11, 18, 13.5],
+        // The dot of the sale sits on the building, so the labels keep off the centre.
+        'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+        'text-radial-offset': 0.9,
+        'text-justify': 'auto',
+      },
+      paint: { 'text-halo-width': 2 },
+    });
 
     this.ready = true;
+    this.drawSale();
     if (this.view) this.update(this.view);
+  }
+
+  installParcels(labels) {
+    const { map } = this;
+    map.addSource('cadastre', PARCEL_TILES);
+    const from = (layer) => ({ source: 'cadastre', 'source-layer': layer });
+    map.addLayer({ id: 'parcel-area', type: 'fill', ...from('OSNOVNI_PARCELE'), paint: { 'fill-opacity': 0 } }, labels);
+    map.addLayer({
+      id: 'parcel-line', type: 'line', ...from('OSNOVNI_PARCELE'),
+      paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.5, 18, 1.2] },
+    }, labels);
+    map.addLayer({
+      id: 'building-line', type: 'line', ...from('STAVBE_OBRIS'), minzoom: 16,
+      paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 16, 0.5, 19, 1.4], 'line-dasharray': [3, 1.5] },
+    }, labels);
+    map.addLayer({
+      id: 'parcel-number', type: 'symbol', ...from('OSNOVNI_PARCELE_CENTROID'), minzoom: 16.5,
+      layout: {
+        'text-field': ['get', 'ST_PARCELE'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 16.5, 9.5, 19, 13],
+      },
+      paint: { 'text-halo-width': 1.3 },
+    });
+  }
+
+  installSale(paint) {
+    const { map } = this;
+    const empty = { type: 'FeatureCollection', features: [] };
+    map.addSource('sale', { type: 'geojson', data: empty, promoteId: 'at' });
+    map.addSource('sale-labels', { type: 'geojson', data: empty });
+    const building = ['==', ['get', 'kind'], 'building'];
+    const picked = ['boolean', ['feature-state', 'picked'], false];
+    const shapes = ['!=', ['geometry-type'], 'Point'];
+    map.addLayer({
+      id: 'sale-fill', type: 'fill', source: 'sale', filter: shapes,
+      paint: { 'fill-color': paint.accent, 'fill-opacity': ['+', ['case', building, 0.4, 0.18], ['case', picked, 0.25, 0]] },
+    });
+    map.addLayer({
+      id: 'sale-casing', type: 'line', source: 'sale', filter: shapes, layout: { 'line-join': 'round' },
+      paint: { 'line-opacity': 0.85, 'line-width': ['case', building, 3.5, 5] },
+    });
+    map.addLayer({
+      id: 'sale-line', type: 'line', source: 'sale', filter: shapes, layout: { 'line-join': 'round' },
+      paint: { 'line-color': paint.accent, 'line-width': ['case', picked, 4, building, 1.6, 2.6] },
+    });
+    map.addLayer({
+      id: 'sale-spot', type: 'circle', source: 'sale', filter: ['==', ['geometry-type'], 'Point'],
+      paint: { 'circle-radius': 9, 'circle-color': paint.accent, 'circle-opacity': 0.2, 'circle-stroke-color': paint.accent, 'circle-stroke-width': 2 },
+    });
+  }
+
+  parcelsInReach() {
+    return this.map.getZoom() >= PARCEL_ZOOM;
+  }
+
+  paintBase() {
+    const { map } = this;
+    const { base, parcels } = this.view.state;
+    const show = (id, on) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    for (const [name, { layers }] of Object.entries(BASES)) layers.forEach((_, at) => show(`base-${name}-${at}`, name === base));
+
+    for (const { id, own } of this.names) {
+      for (const key of NAME_KEYS) map.setPaintProperty(id, key, NAME_PAINT[base]?.[key] ?? own[key]);
+    }
+
+    const plain = PAINT[this.theme];
+    const ink = PARCEL_INK[base] || { line: plain.line, opacity: 0.4, text: plain.line, halo: plain.background };
+    for (const id of ['parcel-area', 'parcel-line', 'building-line', 'parcel-number']) show(id, parcels);
+    for (const id of ['parcel-line', 'building-line']) {
+      map.setPaintProperty(id, 'line-color', ink.line);
+      map.setPaintProperty(id, 'line-opacity', ink.opacity);
+    }
+    map.setPaintProperty('parcel-number', 'text-color', ink.text);
+    map.setPaintProperty('parcel-number', 'text-halo-color', ink.halo);
+    const onDark = base === 'map' && this.theme === 'dark';
+    map.setPaintProperty('sale-casing', 'line-color', onDark ? plain.background : '#ffffff');
+    map.setPaintProperty('sale-label', 'text-color', onDark ? '#ffffff' : '#191814');
+    map.setPaintProperty('sale-label', 'text-halo-color', onDark ? plain.background : '#fbf9f4');
+  }
+
+  // Draws everything a sale covers and moves there. Items GURS has no outline for get a ring at
+  // the position ETN gives them. Resolves to those items, or to null once another sale is open.
+  async showSale(items, date, inset) {
+    const sale = { items, groups: [] };
+    this.sale = sale;
+    let shapes = new Map(), reachable = true;
+    try {
+      shapes = await outlines(items, date);
+    } catch (error) {
+      console.warn(error);
+      reachable = false;
+    }
+    if (this.sale !== sale) return null;
+
+    // Parts of one building share its outline and its label.
+    const groups = new Map();
+    for (const item of items) {
+      const key = item.number ? outlineKey(item) : `${item.lon},${item.lat}`;
+      if (!groups.has(key)) groups.set(key, { ...item, shape: shapes.get(key) || null, parts: 0, total: 0 });
+      const group = groups.get(key);
+      group.parts++;
+      group.total = item.value && group.total !== null ? group.total + item.value : null;
+      item.group = key;
+    }
+    sale.groups = [...groups].map(([key, group], at) => ({ ...group, key, at }));
+    this.drawSale();
+    this.flyToSale(inset);
+    return { reachable, missing: sale.groups.filter((group) => !group.shape) };
+  }
+
+  drawSale() {
+    if (!this.ready) return;
+    const groups = this.sale?.groups || [];
+    const spot = ({ lon, lat }) => (lon ? { type: 'Point', coordinates: [lon, lat] } : null);
+    const feature = (geometry, properties) => ({ type: 'Feature', geometry, properties });
+    // Buildings last, so they end up above the parcels they stand on.
+    const ordered = [...groups].sort((a, b) => (a.kind === 'building') - (b.kind === 'building'));
+    this.map.getSource('sale').setData({
+      type: 'FeatureCollection',
+      features: ordered.map((g) => feature(g.shape || spot(g), { at: g.at, kind: g.kind })).filter((f) => f.geometry),
+    });
+    // The sale labels its own parcels, so the cadastre must not number them a second time.
+    const sold = groups.filter((g) => g.kind === 'parcel').map((g) => `${g.ko} ${g.number}`);
+    this.map.setFilter('parcel-number', ['!', ['in', ['concat', ['get', 'KO_ID'], ' ', ['get', 'ST_PARCELE']], ['literal', sold]]]);
+    this.map.getSource('sale-labels').setData({
+      type: 'FeatureCollection',
+      features: groups.map((g) => feature(spot(g), {
+        name: g.kind === 'building' ? `stavba ${g.number || ''}`.trim() : String(g.number),
+        value: g.total ? euros(g.total) : '',
+      })).filter((f) => f.geometry),
+    });
+  }
+
+  flyToSale(inset = 0) {
+    const { map } = this;
+    const bounds = new maplibregl.LngLatBounds();
+    const walk = (c) => { if (typeof c[0] === 'number') bounds.extend(c); else c.forEach(walk); };
+    for (const { shape, lon, lat } of this.sale.groups) {
+      if (shape) walk(shape.coordinates);
+      else if (lon) bounds.extend([lon, lat]);
+    }
+    if (bounds.isEmpty()) return;
+    const view = map.getBounds();
+    const inView = !inset && map.getZoom() >= PARCEL_ZOOM + 1 && view.contains(bounds.getSouthWest()) && view.contains(bounds.getNorthEast());
+    if (inView) return;
+    this.returnTo ||= { center: map.getCenter(), zoom: map.getZoom() };
+    // The controls cover the top of the map, and on a phone the sale's own panel covers the bottom.
+    const side = inset ? 45 : 70;
+    map.fitBounds(bounds, { padding: { top: 125, right: side, bottom: inset ? inset + 24 : 70, left: side }, maxZoom: SALE_ZOOM, duration: 900 });
+  }
+
+  pickItem(item) {
+    if (this.picked !== undefined) this.map.removeFeatureState({ source: 'sale', id: this.picked });
+    this.picked = this.sale?.groups.find((group) => group.key === item?.group)?.at;
+    if (this.picked !== undefined) this.map.setFeatureState({ source: 'sale', id: this.picked }, { picked: true });
+  }
+
+  closeSale(goBack) {
+    this.sale = null;
+    this.picked = undefined;
+    this.drawSale();
+    if (goBack && this.returnTo) this.map.easeTo({ ...this.returnTo, duration: 900 });
+    this.returnTo = null;
   }
 
   // Slovene names where OpenStreetMap has them, and no country captions on a one-country map.
@@ -260,8 +470,10 @@ export class SalesMap {
   hoverSpot(e) {
     const spot = this.spotAt(e.point);
     this.map.getCanvas().style.cursor = spot ? 'pointer' : '';
-    const pinned = spot === this.opened && this.activePopup?.isOpen();
-    this.handlers.onSpot(pinned ? null : spot, e.originalEvent);
+    this.handlers.onSpot(spot, e.originalEvent);
+    if (spot || !this.view.state.parcels || !this.parcelsInReach()) return;
+    const [parcel] = this.map.queryRenderedFeatures(e.point, { layers: ['parcel-area'] });
+    if (parcel) this.handlers.onParcel(parcel.properties, e.originalEvent);
   }
 
   // view: { state, list, stats, }
@@ -275,6 +487,7 @@ export class SalesMap {
 
     const active = this.ids(state.level);
     const off = this.ids(inactive);
+    this.paintBase();
     visible('heat', state.mode === 'heat');
     visible('points', state.mode === 'points');
 
@@ -315,7 +528,8 @@ export class SalesMap {
       map.setFeatureState({ source: ids.source, id }, { bin: scale && Number.isFinite(value) ? scale.bin(value) : -1 });
     }
     const palette = ramp(this.theme, METRICS[metric].diverging);
-    map.setPaintProperty(ids.fill, 'fill-opacity', colored ? 0.88 : 0);
+    map.setPaintProperty(ids.fill, 'fill-opacity', colored
+      ? ['interpolate', ['linear'], ['zoom'], NEAR[0], this.view.state.base === 'map' ? 0.88 : 0.6, NEAR[1], 0.2] : 0);
     map.setPaintProperty(ids.fill, 'fill-color', [
       'match', ['coalesce', ['feature-state', 'bin'], -1],
       ...palette.flatMap((color, i) => [i, color]),
@@ -544,14 +758,8 @@ export class SalesMap {
     const legend = this.areaLegend(metric, scale);
     legend.note = step > 1
       ? `Prikazanih ${count(features.length)} od ${count(spots.length)} lokacij. Približajte.`
-      : `${count(inView)} poslov v pogledu. Kliknite točko.`;
+      : `${count(inView)} ${dealWord(inView)} v pogledu. Kliknite točko.`;
     this.handlers.onLegend(legend);
-  }
-
-  popup(lngLat, html) {
-    this.activePopup?.remove();
-    this.activePopup = new maplibregl.Popup({ maxWidth: '300px', closeButton: true }).setLngLat(lngLat).setHTML(html).addTo(this.map);
-    return this.activePopup.getElement();
   }
 
   resize() {

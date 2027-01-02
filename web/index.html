@@ -151,6 +151,16 @@
           <p class="map-hint" id="map-hint" hidden></p>
         </div>
         <div class="map-legend" id="legend"></div>
+        <div class="map-layers" id="layers">
+          <button class="layers-toggle" id="layers-toggle" type="button" aria-expanded="false" aria-controls="layers-panel" aria-label="Podlaga in meje parcel">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3.5 21 8.5l-9 5-9-5zM4.5 12.5 12 16.7l7.5-4.2M4.5 16.3 12 20.5l7.5-4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>
+          </button>
+          <div class="layers-panel" id="layers-panel">
+            <div class="segment on-map" id="f-base" role="group" aria-label="Podlaga zemljevida"></div>
+            <button class="parcels-switch" id="show-parcels" type="button">Meje parcel</button>
+            <p id="parcels-note">Meje parcel se pokažejo, ko zemljevid bolj približate.</p>
+          </div>
+        </div>
         <div class="loading" id="loading"><span>Nalagam posle</span></div>
       </section>
 
@@ -223,6 +233,8 @@
 
         <footer class="source" id="source"></footer>
       </aside>
+
+      <aside class="deal" id="deal" aria-label="Izbrani posel" hidden></aside>
     </main>
 
     <nav class="tabs" aria-label="Pogledi">
@@ -243,7 +255,8 @@
     <ul>
       <li><b>Evidenca trga nepremičnin (ETN)</b>, kupoprodajni posli. Vsebuje pogodbeno ceno, datum, površine in lokacijo.</li>
       <li><b>Evidenca vrednotenja</b>. Vsebuje posplošeno vrednost vsakega dela stavbe in parcele.</li>
-      <li><b>Register prostorskih enot in kataster nepremičnin</b>. Meje občin in katastrskih občin.</li>
+      <li><b>Register prostorskih enot in kataster nepremičnin</b>. Meje občin in katastrskih občin, parcele in obrisi stavb.</li>
+      <li><b>Zbirke državnih kart in daljinskega zaznavanja</b>. Ortofoto, topografska karta in relief.</li>
     </ul>
     <p>GURS izvoze osvežuje tedensko. Stran vsak dan preveri, ali je izšla nova različica posla, in se ob novi različici sama obnovi. Vrednosti se osvežijo enkrat tedensko.</p>
 
@@ -263,6 +276,14 @@
 
     <h3>Območja</h3>
     <p>Zemljevid pozna dve ravni, občine in katastrske občine. Katastrske občine so najmanjše območje, ki pokriva celo državo in deli tudi mesta: v Ljubljani so to na primer Črnuče, Bežigrad in Zgornja Šiška. Ob približanju zemljevid sam preklopi nanje. Njihove meje se ne ujemajo nujno s četrtnimi skupnostmi. Klik na območje omeji analizo na to območje, ponoven klik izbor prekliče. Barvna lestvica se prilagodi prikazanemu izseku, zato enaka barva ob različnih približanjih ne pomeni enake cene.</p>
+
+    <h3 id="m-parcels">Parcele in stavbe v poslu</h3>
+    <p>V prikazu Posli klik na točko izriše vse parcele in stavbe, ki jih posel zajema, in za vsako navede oznako v katastru, površino in posplošeno vrednost. Parcela je označena s številko katastrske občine in parcelno številko (1697 2159/12), del stavbe s številko katastrske občine, stavbe in dela stavbe (1697-2299-1). Če je bil prodan le delež, je vrednost pomnožena z deležem, površina pa velja za celo nepremičnino.</p>
+    <ul>
+      <li><b>Obrisi</b> so iz katastra nepremičnin, kot je veljal na dan pogodbe. Zgodovina katastra se začne maja 2022, zato starejši posli dobijo najstarejši znani obris. Parcele, ki so bile pred tem razdeljene ali združene, obrisa pogosto nimajo. Namesto njega krog pokaže lego po ETN.</li>
+      <li><b>Stanovanja:</b> označena je celotna stavba, ne posamezno stanovanje. Vrednost velja samo za prodane dele.</li>
+      <li><b>Podlage, meje parcel in obrisi</b> se sproti nalagajo s strežnikov GURS. Če so ti nedosegljivi, ostali del strani deluje naprej. Topografska karta je v merilu 1 : 50.000, zato jo pri največjih povečavah nadomesti osnovna karta.</li>
+    </ul>
 
     <h3>Zemljišče pri hišah</h3>
     <p>Skoraj vsaka prodana hiša ima v poslu vpisane tudi parcele, ETN pa pozna samo eno ceno za celoten posel. Zato je vpliv zemljišča prikazan na tri načine.</p>
@@ -307,7 +328,8 @@
     <p>Privzeto so izpuščeni prodaje deleža in paketi: več stanovanj ali stavb v enem poslu, stavba z več kot 3.000 m² zemljišča in zemljišča, kjer nobena skupina ne doseže 80 % površine. Hiše z velikim zemljiščem se vrnejo tudi, če nastavite filter Zemljišče.</p>
 
     <h3>Razmerje do vrednosti GURS</h3>
-    <p>Pogodbena cena je deljena z vsoto <b>današnjih</b> posplošenih vrednosti vsega, kar je bilo prodano, upoštevajoč prodani delež. Razmerje za starejše posle je zato nižje, razlika pa pokaže, koliko so cene zrasle do današnjega modela vrednotenja. Razmerje manjka, kadar katere od nepremičnin ni bilo mogoče povezati, na primer po spremembi parcele.</p>
+    <p>Pogodbena cena je deljena z vsoto <b>današnjih</b> posplošenih vrednosti vsega, kar je bilo prodano: vseh delov stavb in vseh parcel, vsake pomnožene s prodanim deležem. Razmerje manjka, kadar katere od nepremičnin ni bilo mogoče povezati, na primer po spremembi parcele.</p>
+    <p>Sedanje vrednosti je GURS pripisal 13. 5. 2025 po modelih, ki <a href="https://www.gov.si/novice/2025-05-13-pripis-novih-posplosenih-vrednosti-nepremicnin/" rel="noopener">pojasnjujejo trg na dan 1. 1. 2025</a>. Za posle po tem datumu so zato praviloma veljale že ob prodaji. Za starejše posle je takrat veljala druga vrednost, ki je v odprtih podatkih ni. Njihovo razmerje je zato nižje in pokaže predvsem, koliko so cene od takrat zrasle.</p>
 
     <h3>Zakaj zadnji meseci niso popolni</h3>
     <p>Posel pride v ETN šele po oddaji poročila, pogosto več mesecev po podpisu. Zadnje četrtletje ima zato manj poslov, kar je na grafih označeno z bledim koncem črte. Leto z zvezdico še ni zaključeno.</p>
