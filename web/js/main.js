@@ -1,6 +1,6 @@
 import {
   FINISHED, HOUSE, KINDS, LAND_TYPES, MARKETS, MIN_SAMPLE, PART_TYPES, PHASES, TYPE_IDS, analyse, defaultState, housesByLand, loadDetails,
-  loadItems, loadOlder, loadStore, median, metricValue, quarterLabel, regions, select,
+  loadItems, loadOlder, loadStore, median, metricValue, quarterLabel, regions, select, unfinished, usualRatio,
 } from './store.js';
 import { METRICS, count, dealWord, euros, money, percent, perM2, ratio } from './scale.js';
 import { BASES } from './cadastre.js';
@@ -761,10 +761,34 @@ function valueNote(i, date, items) {
   const { modelFrom } = store.meta;
   const notes = [];
   if (modelFrom && date.replaceAll('-', '') >= modelFrom) notes.push(`GURS je te vrednosti pripisal ${formatDate(modelFrom)}, zato so praviloma veljale tudi ob prodaji.`);
-  else notes.push(`To so današnje vrednosti${modelFrom ? `, pripisane ${formatDate(modelFrom)}` : ''}. Ob prodaji so veljale druge, ki jih GURS v odprtih podatkih ne objavlja.`);
-  if (store.z[i] > 0 && store.z[i] < FINISHED) notes.push('Stavba je bila prodana nedokončana, vrednost pa velja za današnje stanje.');
+  else {
+    notes.push(`To so današnje vrednosti${modelFrom ? `, pripisane ${formatDate(modelFrom)}` : ''}. Ob prodaji so veljale druge, ki jih GURS v odprtih podatkih ne objavlja.`);
+    if (usualRatio(store, i)?.enough) notes.push('Ali je bila cena za tisti čas visoka ali nizka, zato bolje pokaže odstopanje od običajnega razmerja.');
+  }
+  if (unfinished(store, i)) notes.push('Stavba je bila prodana nedokončana, vrednost pa velja za današnje stanje.');
   if (items.some((item) => !item.value)) notes.push('Kjer vrednosti ni, se je nepremičnina po prodaji spremenila ali je GURS ne vrednoti, zato skupna vrednost ni popolna.');
   return notes.join(' ');
+}
+
+function placesName(ids) {
+  const names = ids.map((id) => store.meta.municipalities[id]);
+  const others = ids.length - 1;
+  if (others > 2) return `${names[0]} in ${others} ${others < 5 ? 'najbližje občine' : 'najbližjih občin'}`;
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} in ${names[others]}` : names[0];
+}
+
+// The ratio against today's value, then against what similar sales reached in the same year.
+function ratioRows(i) {
+  if (!Number.isFinite(store.ratio[i])) return '';
+  const row = (label, note, value) => `<tr><th scope="row" colspan="2">${label}${note ? `<small>${note}</small>` : ''}</th><td class="num">${value}</td></tr>`;
+  const own = row('Pogodbena cena / vrednost GURS', '', ratio(store.ratio[i]));
+  const usual = usualRatio(store, i);
+  if (!usual) return own;
+  if (!usual.enough) return own + row('Običajno razmerje', 'Premalo podobnih poslov.', '–');
+  const when = usual.year || 'zadnjih 12 mesecev';
+  return own
+    + row('Običajno razmerje', `${typeName(store.t[i])}, ${placesName(usual.places)}, ${when}: ${count(usual.n)} ${dealWord(usual.n)}, polovica med ${ratio(usual.low)} in ${ratio(usual.high)}`, ratio(usual.ratio))
+    + row('Odstopanje od običajnega', '', percent(store.ratio[i] / usual.ratio - 1)).replace('<tr>', '<tr class="gap">');
 }
 
 function itemsTable(i, date, items) {
@@ -782,11 +806,9 @@ function itemsTable(i, date, items) {
     return `<tbody><tr class="group-row"><th scope="rowgroup" colspan="2">${label}${share}</th><td class="num">${sum(rows) ? euros(sum(rows)) : '–'}</td></tr>
       ${shown.map((item) => itemRow(item, items.indexOf(item))).join('')}${hidden}</tbody>`;
   }).join('');
-  const against = Number.isFinite(store.ratio[i])
-    ? `<tr><th scope="row" colspan="2">Pogodbena cena / vrednost GURS</th><td class="num">${ratio(store.ratio[i])}</td></tr>` : '';
   return `<section class="sold"><h4>Kaj je bilo prodano</h4>
     <table><thead><tr><th>Oznaka v katastru</th><th class="num">Površina</th><th class="num">Vrednost GURS</th></tr></thead>${body}
-      <tfoot><tr class="total"><th scope="row" colspan="2">${complete ? 'Skupaj' : 'Skupaj, nepopolno'}</th><td class="num">${total ? euros(total) : '–'}</td></tr>${against}</tfoot></table>
+      <tfoot><tr class="total"><th scope="row" colspan="2">${complete ? 'Skupaj' : 'Skupaj, nepopolno'}</th><td class="num">${total ? euros(total) : '–'}</td></tr>${ratioRows(i)}</tfoot></table>
     <p class="sold-note">${valueNote(i, date, items)}</p><p class="sold-note" id="outline-note" hidden></p></section>`;
 }
 
@@ -860,10 +882,11 @@ async function downloadCsv() {
   button.textContent = 'Pripravljam';
   const d = await loadDetails(store);
   const quote = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = ['id_posla;datum;tip;obcina;ko;naselje;naslov;cena_eur;povrsina_m2;skupna_povrsina_m2;zemljisce_m2;kmetijsko_gozd_m2;eur_m2;eur_m2_brez_zemljisca;vrednost_gurs_eur;vrednost_zemljisca_gurs_eur;cena_gurs;leto_izgradnje;stanje_ob_prodaji;vrsta_posla;trznost;vpis_etn'];
+  const rows = ['id_posla;datum;tip;obcina;ko;naselje;naslov;cena_eur;povrsina_m2;skupna_povrsina_m2;zemljisce_m2;kmetijsko_gozd_m2;eur_m2;eur_m2_brez_zemljisca;vrednost_gurs_eur;vrednost_zemljisca_gurs_eur;cena_gurs;leto_izgradnje;stanje_ob_prodaji;vrsta_posla;trznost;vpis_etn;obicajno_cena_gurs;odstopanje_od_obicajnega_pct'];
   for (const i of lists.sel) {
     const month = String((store.m[i] % 12) + 1).padStart(2, '0');
     const day = String(d.day[i]).padStart(2, '0');
+    const usual = usualRatio(store, i);
     rows.push([
       d.id[i], `${store.firstYear + Math.floor(store.m[i] / 12)}-${month}-${day}`, typeName(store.t[i]),
       quote(store.meta.municipalities[store.o[i]]), quote(store.meta.cadastral[store.k[i]]),
@@ -873,6 +896,7 @@ async function downloadCsv() {
       Number.isFinite(store.bm[i]) ? store.bm[i].toFixed(2) : '', store.g[i] || '', store.g[i] ? store.h[i] : '',
       Number.isFinite(store.ratio[i]) ? store.ratio[i].toFixed(3) : '', store.b[i] || '',
       quote(PHASES[store.z[i]]), quote(KINDS[store.v[i]]), quote(MARKETS[store.r[i]]), entryDate(store.u[i]),
+      usual?.enough ? usual.ratio.toFixed(3) : '', usual?.enough ? ((store.ratio[i] / usual.ratio - 1) * 100).toFixed(1) : '',
     ].join(';'));
   }
   const url = URL.createObjectURL(new Blob([`﻿${rows.join('\n')}`], { type: 'text/csv;charset=utf-8' }));

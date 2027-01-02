@@ -7,6 +7,8 @@ export const MIN_SAMPLE = 5;
 const MIN_GROWTH_SAMPLE = 8;   // two small medians make a very noisy ratio
 const MIN_PEERS = 3;           // sales needed in one place and size class to compare them
 const MIN_PEER_SAMPLE = 10;    // a gap to peers is noisier than a plain median
+const USUAL_SALES = 20;        // sales needed before their median says which ratio was usual
+const USUAL_PLACES = 12;       // the municipality and its nearest ones, tried until there are enough
 
 export const TYPE_IDS = [1, 2, 3, 4, 5, 6];
 export const HOUSE = 2;
@@ -44,6 +46,7 @@ export const PHASES = {
 };
 export const FINISHED = 7;
 const EARLY = 3;   // phases I and II are so rare that the filter counts them with III
+export const unfinished = (store, i) => store.z[i] > 0 && store.z[i] < FINISHED;
 
 export const LAND_BANDS = [
   { label: 'do 300 m²', hi: 300 },
@@ -108,8 +111,7 @@ function salesColumns({ n, degrees = 1e4, cols: c }) {
     if (lon) [store.mx[i], store.my[i]] = mercator(lon, lat);
     store.em[i] = store.f[i] & FLAG_NO_PRICE ? NaN : store.p[i] / store.a[i];
     // The split follows today's values, and those describe an unfinished home as it is now, finished.
-    const unfinished = store.z[i] > 0 && store.z[i] < FINISHED;
-    const building = (store.t[i] === HOUSE || store.t[i] === FLAT) && store.g[i] > 0 && !unfinished;
+    const building = (store.t[i] === HOUSE || store.t[i] === FLAT) && store.g[i] > 0 && !unfinished(store, i);
     store.bm[i] = building ? store.em[i] * (1 - store.h[i] / store.g[i]) : NaN;
     const ratio = store.g[i] > 0 ? store.p[i] / store.g[i] : NaN;
     store.ratio[i] = ratio > 0.1 && ratio < 10 ? ratio : NaN;
@@ -348,6 +350,77 @@ export function housesByLand(store, list) {
     nPeers: gaps.length,
     peers: gaps.length >= MIN_PEER_SAMPLE ? Math.exp(median(gaps)) - 1 : NaN,
   }));
+}
+
+const LAST_MONTHS = -1;   // stands in for a year that has only just begun
+const usualKey = (type, period, municipality) => `${type}|${period}|${municipality}`;
+let usual = null;
+
+// Ratios of ordinary market sales, the ones the default filters keep, by type, year and municipality.
+function usualGroups(store) {
+  if (usual?.n === store.n) return usual;
+  const { lastMonth, recentFrom } = store.meta;
+  const groups = new Map(), centres = new Map();
+  const add = (key, ratio) => {
+    if (groups.has(key)) groups.get(key).push(ratio); else groups.set(key, [ratio]);
+  };
+  const { kinds, markets } = defaultState(store);
+  for (let i = 0; i < store.n; i++) {
+    const month = store.m[i];
+    // Only the years that are always loaded, so that loading the older ones moves nothing.
+    if (store.lon[i] && month >= (recentFrom - store.firstYear) * 12) {
+      const centre = centres.get(store.o[i]) || { x: 0, y: 0, n: 0 };
+      centre.x += store.mx[i];
+      centre.y += store.my[i];
+      centre.n++;
+      centres.set(store.o[i], centre);
+    }
+    const ratio = store.ratio[i];
+    if (ratio !== ratio || unfinished(store, i) || store.f[i] & (FLAG_PART | FLAG_BUNDLE | FLAG_BIG_LAND)) continue;
+    if (!kinds.has(store.v[i]) || !markets.has(store.r[i])) continue;
+    add(usualKey(store.t[i], Math.floor(month / 12), store.o[i]), ratio);
+    if (month > lastMonth - 12) add(usualKey(store.t[i], LAST_MONTHS, store.o[i]), ratio);
+  }
+  for (const centre of centres.values()) {
+    centre.x /= centre.n;
+    centre.y /= centre.n;
+  }
+  usual = { n: store.n, groups, centres, found: new Map() };
+  return usual;
+}
+
+// GURS values are all from one day while prices moved for years, so a ratio alone mostly tells
+// when a sale happened. This is the ratio similar sales had in the same year and place.
+export function usualRatio(store, i) {
+  if (store.ratio[i] !== store.ratio[i] || unfinished(store, i)) return null;
+  const { groups, centres, found } = usualGroups(store);
+  const { lastMonth } = store.meta;
+  const year = Math.floor(store.m[i] / 12);
+  const begun = year === Math.floor(lastMonth / 12) && lastMonth % 12 < 11;
+  const period = begun ? LAST_MONTHS : year;
+  const key = usualKey(store.t[i], period, store.o[i]);
+  if (found.has(key)) return found.get(key);
+
+  const home = centres.get(store.o[i]);
+  const gap = (centre) => (centre.x - home.x) ** 2 + (centre.y - home.y) ** 2;
+  const nearest = home ? [...centres.keys()].sort((a, b) => gap(centres.get(a)) - gap(centres.get(b))) : [store.o[i]];
+  let sales = [], places = 0;
+  while (sales.length < USUAL_SALES && places < Math.min(USUAL_PLACES, nearest.length)) {
+    sales = sales.concat(groups.get(usualKey(store.t[i], period, nearest[places])) || []);
+    places++;
+  }
+  const sorted = Float64Array.from(sales).sort();
+  const result = {
+    enough: sales.length >= USUAL_SALES,
+    n: sales.length,
+    places: nearest.slice(0, places),
+    year: begun ? null : store.firstYear + year,
+    ratio: quantile(sorted, 0.5),
+    low: quantile(sorted, 0.25),
+    high: quantile(sorted, 0.75),
+  };
+  found.set(key, result);
+  return result;
 }
 
 export function regions(store, s, list, level) {

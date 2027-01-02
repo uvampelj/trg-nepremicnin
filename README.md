@@ -9,7 +9,7 @@ Interaktivni zemljevid prodanih stanovanj, hiš in zemljišč v Sloveniji od let
 - ob kliku na posel obrisi prodanih parcel in stavb z vrednostjo GURS, skupno in po delih
 - meje in številke parcel ter štiri podlage: karta, ortofoto, topografska karta in relief
 - trendi po četrtletjih, medletna rast, posli po tipih
-- razmerje med pogodbeno ceno in posplošeno vrednostjo GURS
+- razmerje med pogodbeno ceno in posplošeno vrednostjo GURS, pri posameznem poslu tudi odstopanje od običajnega razmerja za isto vrsto, leto in občino
 - filtri po tipu, letu, vrsti posla, tržnosti, novogradnji, gradbeni fazi ob prodaji, letu gradnje, konstrukciji, površini, zemljišču in ceni
 - pri hišah velikost zemljišča, ocena €/m² brez zemljišča in primerjava s podobnimi hišami v isti katastrski občini
 - povezava vsebuje izbrane filtre, zato jo lahko delite; izbor prenesete kot CSV

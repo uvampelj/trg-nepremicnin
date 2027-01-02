@@ -303,8 +303,9 @@ a { color: inherit; }
 .sold [data-at] { cursor: pointer; }
 .sold [data-at]:hover td, .sold [data-at]:focus td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .sold td b { font-weight: 500; font-variant-numeric: tabular-nums; }
-.sold td small { display: block; color: var(--ink-3); font-size: 12px; }
+.sold small { display: block; color: var(--ink-3); font-size: 12px; font-weight: 400; }
 .sold .total > * { font-weight: 700; font-size: 14px; border-bottom: 0; border-top: 1px solid var(--ink); }
+.sold .gap > * { font-weight: 700; }
 .sold tfoot tr:last-child > * { border-bottom: 0; }
 .sold-note { margin-top: 8px; color: var(--ink-2); font-size: 12.5px; }
 #deal-back { margin-top: 12px; font-size: 13px; }
